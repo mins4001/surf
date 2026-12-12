@@ -21,8 +21,8 @@ export const SWELL = [
    b8 난이도(무한의 계단식): 부서짐 속도가 peel → peelMax 로 점점 다가가되 넘지 않는다 → 갈수록 어렵지만 잘 타면 이론상 끝없이 탈 수 있다.
    중간중간 변주(이벤트): 큰 파도 · 빨리 부서지는 구간 · 잔잔한 구간(쉬어 가기). 판마다 순서·간격이 다르다(씨앗 난수). */
 export const RIDE = {
-  H: 3.6,         /* 기본 높이 m */
-  wf: 3.6,        /* 앞면 폭(작을수록 가파름) */
+  H: 4.6,         /* 기본 높이 m — b9: 선수(1.7m)의 2.7배쯤, 앞면을 가로지르는 그림이 나오게 */
+  wf: 4.2,        /* 앞면 폭(작을수록 가파름) */
   wb: 15,         /* 뒷면 폭 */
   speed: 6,       /* 밀려오는 속도 m/s */
   peel: 5.0,      /* 처음 부서짐이 옆으로 나가는 속도 m/s — 처음엔 여유 있게 */
@@ -34,7 +34,7 @@ export const RIDE = {
   peelBlend: 3,   /* 부서진 곳/안 부서진 곳 경계 폭 m */
   broken: 0.55,   /* 부서진 구간 높이 감소 비율 */
   x0: -30, z0: -40, /* 첫 판 파도가 생기는 자리 */
-  lip: 0.55,      /* 마루를 해변 쪽으로 밀어 앞면을 가파르게(말려 오는 느낌) — 기울기 < 1 이라 겹치지 않음 */
+  lip: 0.5,       /* 마루를 해변 쪽으로 밀어 앞면을 가파르게(말려 오는 느낌) — 기울기 < 1 이라 겹치지 않음 */
 };
 /* 변주 종류: 높이 배수 da·부서짐 dp 를 세기 k(갈수록 0.55 → 1)만큼 — 큰 파도는 미는 힘도 세서 속도를 내기 쉽다 */
 export const EVENTS = {
@@ -128,6 +128,14 @@ function displace(x0, z0, t, r, out) {
   out.dx = dx; out.dy = dy; out.dz = dz;
   const n = Math.hypot(nx, ny, nz); out.nx = nx / n; out.ny = ny / n; out.nz = nz / n;
   out.broken = b * P;
+  return out;
+}
+
+/* 부서지는 곳 둘레 x 줄의 마루 꼭대기 월드 자리(립 메시가 여기서 말려 나감) */
+const _c = {};
+export function crestAt(x, t, r, out) {
+  displace(x, r.zc, t, r, _c);
+  out.x = x + _c.dx; out.y = _c.dy; out.z = r.zc + _c.dz;
   return out;
 }
 

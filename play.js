@@ -4,7 +4,7 @@
    파도 좌표로 계산한다: u = 부서지는 곳(xb)에서 옆(+x)으로 앞선 거리, v = 마루(zc)에서 해변 쪽(+z)으로 내려온 거리.
    이 좌표에서 파도 면은 거의 멈춰 있으므로 선수는 u·v·속도 s·진행 각 th(0 = 파도와 나란히, + = 해변 쪽으로 내려감)만 가진다.
    핵심 고리: 가만히 있으면 앞면 아래로 미끄러져 내려가 느려지고 → 부서지는 곳에 따라잡혀 넘어진다. 위로 올라가면 속도를 잃고, 내려가면 얻는다. */
-import { rideState, waterAt, RIDE, RUN, startRun, endRun, peelDist, RUN_FADE } from './ocean.js?v=8';
+import { rideState, waterAt, RIDE, RUN, startRun, endRun, peelDist, RUN_FADE } from './ocean.js?v=9';
 
 const G = 9.8;
 export const TUNE = {
@@ -12,10 +12,10 @@ export const TUNE = {
   turnMax: 0.8,    /* 최대 진행 각 rad */
   turnRate: 3.4,   /* 진행 각 바뀌는 빠르기 rad/s */
   cross: 0.6,      /* 앞면을 가로지르는 빠르기 비율(폰에서 너무 휙휙 지나가지 않게) */
-  drive: 6.2,      /* 숄더 앞면에서 파도가 미는 힘 m/s² (경사 1 기준) */
+  drive: 5.95,     /* 숄더 앞면에서 파도가 미는 힘 m/s² (경사 1 기준) — b9 파도가 가팔라져 6.2 → 5.95(버티는 시간 b8 과 비슷) */
   drag: 0.5,       /* 물 저항 1/s */
   up: 0.4,         /* 올라갈 때 잃는 비율(내려가며 얻는 것 대비) — 1보다 작아 오르내리기(카빙)가 이득 */
-  slide: 1.9,      /* 가만히 있어도 앞면 아래로 미끄러지는 빠르기 m/s (경사 1 기준) */
+  slide: 1.8,      /* 가만히 있어도 앞면 아래로 미끄러지는 빠르기 m/s (경사 1 기준) */
   pump: 1.4,       /* 펌핑 한 번 속도 m/s */
   jumpV: 4.4,      /* 마루 근처 점프 세기 m/s */
   hopV: 2.2,       /* 그 밖의 작은 점프 */
@@ -35,7 +35,7 @@ export function faceSlope(v, A) {
 /* 숄더 보너스: 부서지는 곳 가까이(8m 안)가 가장 세고 멀어질수록 약해짐 → 너무 앞서 나가면 다시 따라잡힘 */
 const pocketOf = u => u < 8 ? 1 : Math.max(0.35, 1 - (u - 8) / 20);
 
-export function createPlay({ stage, bot, steerSign = 1, demo = false }) { /* demo: 시작 화면 뒤에서 자동으로 타는 구경 모드(기록 안 남김) */ /* steerSign: 화면 오른쪽으로 끌 때 해변 쪽(+1)인지 마루 쪽(-1)인지 — 카메라 방향에 따라 */
+export function createPlay({ stage, bot, steerSign = 1, steerY = false, demo = false }) { /* steerY(b9 옆 카메라): 선수가 화면 오른쪽으로 달리므로 위아래 끌기로 오르내림(아래로 끌면 해변 쪽으로 내려감) */ /* demo: 시작 화면 뒤에서 자동으로 타는 구경 모드(기록 안 남김) */ /* steerSign: 화면 오른쪽으로 끌 때 해변 쪽(+1)인지 마루 쪽(-1)인지 — 카메라 방향에 따라 */
   const T = TUNE;
   let bestT = 0; try { bestT = +localStorage.getItem('surf.bestT') || 0; } catch (_) { }
   const S = {
@@ -78,8 +78,9 @@ export function createPlay({ stage, bot, steerSign = 1, demo = false }) { /* dem
     if (!ptr || e.pointerId !== ptr.id || S.demo) return;
     const dx = e.clientX - ptr.x, dy = e.clientY - ptr.y;
     ptr.moved = Math.max(ptr.moved, Math.hypot(dx, dy));
-    if (!ptr.swiped && dy < -45 && -dy > Math.abs(dx) * 1.4 && now() - ptr.t < 0.3) { ptr.swiped = true; doJump(); }
-    if (!ptr.swiped) S.steer = steerSign * clamp(dx / (W() * 0.16), -1, 1);
+    /* 점프 = 빠르게 위로 휙(천천히 위로 끌면 오르기) */
+    if (!ptr.swiped && dy < -(steerY ? 70 : 45) && -dy > Math.abs(dx) * 1.4 && now() - ptr.t < (steerY ? 0.2 : 0.3)) { ptr.swiped = true; doJump(); }
+    if (!ptr.swiped) S.steer = steerY ? clamp(dy / (W() * 0.2), -1, 1) : steerSign * clamp(dx / (W() * 0.16), -1, 1);
   });
   const up = e => {
     if (!ptr || e.pointerId !== ptr.id) return;
@@ -87,15 +88,16 @@ export function createPlay({ stage, bot, steerSign = 1, demo = false }) { /* dem
     ptr = null; S.steer = 0;
   };
   stage.addEventListener('pointerup', up); stage.addEventListener('pointercancel', up);
-  /* PC: ←→ 방향 · 스페이스 펌핑 · ↑ 점프 · 엔터 다음 파도 */
+  /* PC: ←→ 방향(옆 카메라는 ↑↓) · 스페이스 펌핑 · ↑(옆 카메라는 X·엔터) 점프 */
+  const kMinus = steerY ? 'ArrowUp' : 'ArrowLeft', kPlus = steerY ? 'ArrowDown' : 'ArrowRight';
   const onKey = (e, d) => {
-    if (e.code === 'ArrowLeft') keyL = d; else if (e.code === 'ArrowRight') keyR = d;
+    if (e.code === kMinus) keyL = d; else if (e.code === kPlus) keyR = d;
     else if (S.demo) return;
     else if (d && e.code === 'Space') { e.preventDefault(); if (S.mode === 'ride') doPump(); else tap(); }
-    else if (d && e.code === 'ArrowUp') doJump();
+    else if (d && (steerY ? e.code === 'KeyX' || e.code === 'Enter' : e.code === 'ArrowUp')) doJump();
     else if (d && e.code === 'Enter') return;
     else return;
-    if (!ptr) S.steer = steerSign * (keyR - keyL);
+    if (!ptr) S.steer = (steerY ? 1 : steerSign) * (keyR - keyL);
   };
   const kd = e => { if (!e.repeat) onKey(e, 1); }, ku = e => onKey(e, 0);
   addEventListener('keydown', kd); addEventListener('keyup', ku);
@@ -106,8 +108,8 @@ export function createPlay({ stage, bot, steerSign = 1, demo = false }) { /* dem
     botT += dt;
     if (S.mode !== 'ride') { if (S.endT > RUN_FADE + 0.5) again = true; return; }
     const goUp = bot === 'jump' && S.rideT > 4 && S.jumps === 0; /* 점프 시험: 마루 쪽으로 올라가 뜀 */
-    const wave = S.demo ? 0.22 * Math.sin(S.rideT * 0.9) : 0; /* 구경 모드: 보기 좋게 오르내림 */
-    S.steer = clamp(((goUp ? 0.2 : 0.5 + wave) * RIDE.wf - S.v) * (goUp ? 3 : 0.9), -1, 1);
+    const wave = S.demo ? 0.25 * Math.sin(S.rideT * 0.9) : 0; /* 구경 모드: 앞면 가운데쯤에서 보기 좋게 오르내림 */
+    S.steer = clamp(((goUp ? 0.2 : (S.demo ? 0.7 : 0.5) + wave) * RIDE.wf - S.v) * (goUp ? 3 : 0.9), -1, 1);
     if (S.s < 8.5 && botT > 0.6) { botT = 0; doPump(); }
     if (goUp && S.v < RIDE.wf * 0.4) doJump();
   }
