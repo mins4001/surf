@@ -1,8 +1,9 @@
-/* surf.js — 게임 루프·카메라(세로 화면)·성능 조절. 1~2단계: 바다 + 타는 파도 + 떠 있는 보드 시험. */
+/* surf.js — 게임 루프·카메라(세로 화면)·성능 조절. 1~3단계: 바다 + 타는 파도 + 보드 위 선수(자동으로 숄더를 탐). */
 import * as THREE from 'three';
-import { createOcean, rideState, waterAt, RIDE } from './ocean.js?v=1';
+import { createOcean, rideState, waterAt, RIDE } from './ocean.js?v=2';
+import { createRider } from './rider.js?v=2';
 
-export const SURF_BUILD = 1;
+export const SURF_BUILD = 2;
 
 const stage = document.getElementById('stage');
 const mobile = matchMedia('(pointer:coarse)').matches;
@@ -19,21 +20,14 @@ const camera = new THREE.PerspectiveCamera(62, 9 / 16, 0.1, 600);
 const ocean = createOcean({ mobile });
 scene.add(ocean.group);
 
-/* 시험용 보드: 3단계 전까지 CPU 높이 계산이 셰이더와 맞는지 보는 표식. 납작한 캡슐 + 잉크 윤곽선 */
-const boardGeo = new THREE.CapsuleGeometry(0.28, 1.6, 4, 12);
-boardGeo.rotateZ(Math.PI / 2); boardGeo.scale(1, 0.22, 1);
-const boardMat = new THREE.MeshToonMaterial({ color: '#ff8a3d' });
-const inkMat = new THREE.MeshBasicMaterial({ color: '#0c0614', side: THREE.BackSide });
-const board = new THREE.Group();
-const boardBody = new THREE.Mesh(boardGeo, boardMat);
-const boardInk = new THREE.Mesh(boardGeo, inkMat); boardInk.scale.setScalar(1.08);
-board.add(boardBody, boardInk);
-scene.add(board);
+const rider = createRider(scene);
+const board = rider.root;
 scene.add(new THREE.HemisphereLight('#ffffff', '#4a7bb5', 1.6));
 const sun = new THREE.DirectionalLight('#ffffff', 1.4); sun.position.set(3.5, 8, 4.5); scene.add(sun);
 
 /* 카메라: 해변 쪽 앞, 필이 나가는 쪽에서 파도 벽을 비스듬히 보는 각도(세로 화면에 벽이 길게 들어옴). 끌어서 돌려 볼 수 있음 */
-let yaw = 0, pitch = 0, dragging = null;
+const QS = new URLSearchParams(location.search);
+let yaw = +(QS.get('yaw') || 0), pitch = 0, dragging = null; /* ?yaw= : 시험용 카메라 각도 */
 stage.addEventListener('pointerdown', e => { dragging = { x: e.clientX, y: e.clientY, yaw, pitch }; stage.setPointerCapture(e.pointerId); });
 stage.addEventListener('pointermove', e => {
   if (!dragging) return;
@@ -90,13 +84,17 @@ function frame() {
   waterAt(focus.x + L, focus.z, t, r, wF); waterAt(focus.x - L, focus.z, t, r, wB);
   waterAt(focus.x, focus.z + S, t, r, wL); waterAt(focus.x, focus.z - S, t, r, wR);
   board.position.set(focus.x, (wF.y + wB.y + wL.y + wR.y) / 4 + 0.06, focus.z);
-  board.rotation.set(Math.atan2(wR.y - wL.y, 2 * S), 0, Math.atan2(wF.y - wB.y, 2 * L), 'XYZ');
+  const roll = Math.atan2(wR.y - wL.y, 2 * S);
+  board.rotation.set(roll, 0, Math.atan2(wF.y - wB.y, 2 * L), 'XYZ');
+  /* 무게중심: 보드가 파도 쪽(가슴 반대)으로 기울면 가슴 쪽으로 버팀 · 무릎은 천천히 펌핑 */
+  rider.pose(0.45 + 0.25 * Math.sin(t * 2.1), Math.max(-1, Math.min(1, roll * 1.5)), t);
 
   ocean.update(t, r, focus.x, focus.z);
 
-  const a = 1.15 + yaw, dist = 11, h = 2.6 + pitch * 10;
+  const a = 1.05 + yaw, dist = 8.5, h = 2.4 + pitch * 10;
   camPos.set(focus.x + Math.sin(a) * dist, focus.y + h, focus.z + Math.cos(a) * dist);
-  camLook.set(focus.x - 4, focus.y + 1.2, focus.z - 1);
+  if (QS.has('near')) { camPos.set(focus.x + Math.sin(a) * 4.6, focus.y + 1.5, focus.z + Math.cos(a) * 4.6); camLook.set(focus.x, focus.y + 0.75, focus.z); } /* ?near : 시험용 근접 카메라 */
+  else camLook.set(focus.x - 3, focus.y + 1.3, focus.z - 0.5);
   camera.position.copy(camPos);
   camera.lookAt(camLook);
 
@@ -111,6 +109,6 @@ document.getElementById('build').textContent = `b${SURF_BUILD}`;
 /* 페이지를 나갈 때 GPU 자원 정리(아이폰 튕김 예방) */
 addEventListener('pagehide', () => {
   cancelAnimationFrame(raf);
-  ocean.dispose(); boardGeo.dispose(); boardMat.dispose(); inkMat.dispose();
+  ocean.dispose(); rider.dispose();
   renderer.dispose();
 });
