@@ -1,10 +1,10 @@
 /* surf.js — 게임 루프·카메라(세로 화면)·화면 정보·성능 조절. 4단계: 조작으로 파도를 탄다(play.js). */
 import * as THREE from 'three';
 import { createOcean, rideState, waterAt, RIDE } from './ocean.js?v=4';
-import { createRider } from './rider.js?v=4';
-import { createPlay } from './play.js?v=4';
+import { createRider } from './rider.js?v=5';
+import { createPlay } from './play.js?v=5';
 
-export const SURF_BUILD = 4;
+export const SURF_BUILD = 5;
 
 const stage = document.getElementById('stage');
 const mobile = matchMedia('(pointer:coarse)').matches;
@@ -30,10 +30,44 @@ const sun = new THREE.DirectionalLight('#ffffff', 1.4); sun.position.set(3.5, 8,
 const play = createPlay({ stage, bot: QS.has('bot') ? (QS.get('bot') || '1') : null, steerSign: QS.get('cam') === 'back' ? 1 : -1 }); /* ?bot : 시험용 자동 조종, ?bot=jump 점프까지 */
 const S = play.S;
 
+/* 카툰 바깥 윤곽선 — 인게임 GPUOUT 방식(출처: 맞드라이브 p3d-stick.js outInit): 선수·보드만 임시 화면에 흰 실루엣으로 그리고,
+   둘레 여러 방향의 실루엣을 겹쳐 찍은 바깥쪽만 먹색(#15141c)으로 칠해 화면에 얹는다. 얼굴·눈·입 안쪽엔 선이 생기지 않는다 */
+const silRT = new THREE.WebGLRenderTarget(4, 4, { samples: mobile ? 0 : 4 });
+const silMat = new THREE.MeshBasicMaterial({ color: '#ffffff' });
+const outU = { t: { value: silRT.texture }, px: { value: new THREE.Vector2(1, 1) }, ow: { value: 2 }, ink: { value: new THREE.Color('#15141c') } };
+const outMat = new THREE.ShaderMaterial({ uniforms: outU, transparent: true, depthTest: false, depthWrite: false,
+  vertexShader: 'void main() { gl_Position = vec4(position.xy, 0., 1.); }',
+  fragmentShader: `uniform sampler2D t; uniform vec2 px; uniform float ow; uniform vec3 ink;
+void main() { vec2 u = gl_FragCoord.xy * px; float c = texture2D(t, u).a, tr = 1.;
+  for (int i = 0; i < 12; i++) { float a = float(i) * 6.2831853 / 12.; tr *= 1. - texture2D(t, u + vec2(cos(a), sin(a)) * ow * px).a; }
+  float oa = (1. - tr) * (1. - c); if (oa < .01) discard; gl_FragColor = vec4(ink, oa); }` });
+const outScene = new THREE.Scene(), outCam = new THREE.Camera();
+const outQuad = new THREE.Mesh(new THREE.PlaneGeometry(2, 2), outMat); outQuad.frustumCulled = false; outScene.add(outQuad);
+const _sz = new THREE.Vector2();
+const silScene = new THREE.Scene(); silScene.overrideMaterial = silMat;
+const oceanMats = []; ocean.group.traverse(o => { if (o.material) oceanMats.push(o.material); });
+function renderOutline() {
+  /* 1) 바다는 깊이만 → 2) 선수·보드를 흰 실루엣으로(물에 잠긴 부분은 가려져 윤곽이 생기지 않음) */
+  const ac = renderer.autoClear; renderer.autoClear = false;
+  renderer.setRenderTarget(silRT); renderer.setClearColor(0x000000, 0); renderer.clear();
+  for (const m of oceanMats) m.colorWrite = false;
+  renderer.render(ocean.group, camera);
+  for (const m of oceanMats) m.colorWrite = true;
+  silScene.add(board); renderer.render(silScene, camera); scene.add(board);
+  renderer.setRenderTarget(null);
+  /* 굵기: 선수 자리에서 2.2cm 를 화면 px 로 (인게임 OLW 와 비슷한 느낌), 1.5~5px */
+  renderer.getDrawingBufferSize(_sz);
+  const d = camera.position.distanceTo(board.position);
+  outU.ow.value = Math.max(1.5, Math.min(5, 0.022 * _sz.y / (2 * d * Math.tan(camera.fov * Math.PI / 360))));
+  renderer.render(outScene, outCam);
+  renderer.autoClear = ac;
+}
+
 function resize() {
   const W = stage.clientWidth, H = stage.clientHeight;
   renderer.setSize(W, H, false);
   camera.aspect = W / H; camera.updateProjectionMatrix();
+  renderer.getDrawingBufferSize(_sz); silRT.setSize(_sz.x, _sz.y); outU.px.value.set(1 / _sz.x, 1 / _sz.y);
 }
 addEventListener('resize', resize);
 resize();
@@ -90,9 +124,10 @@ function placeBoard(t, r, dt) {
   board.position.set(S.x, (S.air ? Math.max(S.y + 0.06, yw) : yw) - sink, S.z);
   /* 선수 자세: 무릎(펌핑·점프 땐 깊게), 무게중심은 도는 쪽 + 물이 기운 쪽 반대 */
   const pumpK = S.pumpT < 0.3 ? Math.sin(S.pumpT / 0.3 * Math.PI) : 0;
-  const crouch = S.air ? 0.95 : (S.mode === 'fall' ? 1 : 0.35 + 0.15 * Math.sin(t * 2.1) + 0.5 * pumpK);
+  const crouch = S.air ? 0.95 : (S.mode === 'fall' ? 0.8 : 0.38 + 0.1 * Math.sin(t * 1.3) + 0.06 * Math.sin(t * 3.1) + 0.12 * Math.min(1, S.s / 12) + 0.45 * pumpK);
   const tilt = Math.atan2(wK.y - wC.y, 2 * W);
-  rider.pose(Math.min(1, crouch), Math.max(-1, Math.min(1, tilt * 1.5 + carve * 2.2)), t);
+  const turn = S.mode === 'ride' ? Math.max(-1, Math.min(1, S.dth / 2.4)) : 0;
+  rider.pose({ crouch: Math.min(1, crouch), lean: Math.max(-1, Math.min(1, tilt * 1.2 + turn * 0.5)), turn, pump: pumpK, air: S.air, fall: S.mode === 'fall' }, t, dt);
 }
 
 /* 카메라: 선수 앞쪽(필이 나가는 쪽)·해변 쪽 위에서 선수와 뒤따라오는 부서지는 곳을 함께 본다 → 쫓아오는 거품이 화면 위쪽에 보인다.
@@ -137,6 +172,7 @@ function frame() {
   hud();
   if (dbg) dbg.textContent = JSON.stringify({ t: +t.toFixed(2), mode: S.mode, why: S.why, u: +S.u.toFixed(2), v: +S.v.toFixed(2), s: +S.s.toFixed(2), th: +S.th.toFixed(2), air: S.air, rideT: +S.rideT.toFixed(1), rides: S.rides, best: +S.best.toFixed(2), jumps: S.jumps, pumps: S.pumps });
   renderer.render(scene, camera);
+  renderOutline();
   perf(dt);
   raf = requestAnimationFrame(frame);
 }
@@ -148,5 +184,6 @@ document.getElementById('build').textContent = `b${SURF_BUILD}`;
 addEventListener('pagehide', () => {
   cancelAnimationFrame(raf);
   play.dispose(); ocean.dispose(); rider.dispose();
+  silRT.dispose(); silMat.dispose(); outMat.dispose(); outQuad.geometry.dispose();
   renderer.dispose();
 });
