@@ -37,8 +37,16 @@ if (!day0) { day0 = Date.now() / 1000 - START * CYCLE; try { localStorage.setIte
 const fixed = QS.has('tod') ? +QS.get('tod') : null;
 
 const ss = x => x * x * (3 - 2 * x);
+/* b14 설정 「시간 흐름」: 끄면 낮(NOON)에 고정. 켜고 끌 때는 하루를 빨리 감듯 지금 시각에서 목표 시각으로 1~2초에 걸쳐 넘어간다 */
+const NOON = 0.32;
+let flow = true, shown = -1, lastMs = 0;
+export function setDayFlow(on, now = false) { flow = !!on; if (now) shown = -1; } /* now: 넘어가는 연출 없이 바로 */
 export function updateDay() {
-  const ph = fixed !== null ? fixed : (((Date.now() / 1000 - day0) / CYCLE) % 1 + 1) % 1;
+  const real = fixed !== null ? fixed : (((Date.now() / 1000 - day0) / CYCLE) % 1 + 1) % 1, tgt = flow ? real : NOON;
+  const ms = performance.now(), dt = lastMs ? Math.min(0.1, (ms - lastMs) / 1000) : 0; lastMs = ms;
+  if (shown < 0) shown = tgt;
+  else { const d = ((tgt - shown) % 1 + 1.5) % 1 - 0.5; shown = Math.abs(d) < 1e-4 ? tgt : ((shown + d * Math.min(1, dt * 2.2)) % 1 + 1) % 1; }
+  const ph = shown;
   DAY.phase = ph;
   let i = KEYS.length - 1;
   for (let j = 0; j < KEYS.length; j++) if (KEYS[j].p <= ph) i = j;

@@ -3,9 +3,11 @@
    ② 부서지는 파도: 아주 낮은 우르릉 — 큰 파도 크기와 부서지는 곳까지 거리로 크기
    ③ 물살 가르기: 띠 거름 잡음 — 속도만큼 크고 높아지고, 카빙(옆 가속도)이면 「촤아」가 더해짐. 공중·넘어짐이면 끊김
    ④ 한 번 소리: 펌핑(짧은 물 차는 소리), 착지·넘어짐(첨벙), 가끔 갈매기
-   브라우저 규칙상 첫 터치/키 입력 때 켠다. 화면을 떠나면 멈춘다. */
-export function createAudio() {
-  let ac = null, master = null, on = true, ready = false;
+   b14: 페이지를 열자마자 켜 본다(브라우저가 허락하면 바로 소리). 막히면 화면 어디든 첫 손길(누름·뗌·클릭·키)에서 바로 켠다.
+   아이폰은 무음 스위치가 켜져 있어도 들리게 audioSession 을 playback 으로. 화면을 떠나면 멈춘다. */
+export function createAudio({ on: on0 = true } = {}) {
+  let ac = null, master = null, on = on0, ready = false;
+  try { if (navigator.audioSession) navigator.audioSession.type = 'playback'; } catch (_) { }
   const N = {};
 
   function noiseBuf(ctx, sec, brown) {
@@ -39,8 +41,12 @@ export function createAudio() {
     ready = true;
   }
   /* 첫 터치·키에서 켜고(iOS는 그 자리에서 resume 해야 함) */
-  const kick = () => { init(); if (ac && ac.state !== 'running') ac.resume(); };
-  addEventListener('pointerdown', kick, true); addEventListener('keydown', kick, true);
+  const EVS = ['pointerdown', 'pointerup', 'touchend', 'click', 'keydown'];
+  const kick = () => { init(); if (ac && ac.state !== 'running' && !document.hidden) ac.resume().catch(() => { }); if (ac && ac.state === 'running') unhook(); };
+  const unhook = () => { for (const e of EVS) removeEventListener(e, kick, true); };
+  for (const e of EVS) addEventListener(e, kick, true);
+  try { kick(); } catch (_) { } /* 허락된 환경(자주 들른 사이트·앱으로 설치 등)이면 터치 없이 바로 소리 */
+  if (ac) ac.onstatechange = () => { if (ac.state === 'running') unhook(); };
   const vis = () => { if (!ac) return; if (document.hidden) ac.suspend(); else if (on) ac.resume(); };
   document.addEventListener('visibilitychange', vis);
 
@@ -67,7 +73,8 @@ export function createAudio() {
 
   return {
     get on() { return on; },
-    toggle() { on = !on; kick(); if (master) set(master.gain, on ? 0.9 : 0, 0.05); return on; },
+    toggle() { return this.setOn(!on); },
+    setOn(v) { on = !!v; kick(); if (master) set(master.gain, on ? 0.9 : 0, 0.05); return on; },
     /* 매 프레임: S = 놀이 상태, r = 파도 상태, latA = 옆 가속도, RIDE = 파도 상수 */
     update(dt, t, S, r, latA, RIDE) {
       if (!ready) return;
@@ -92,7 +99,7 @@ export function createAudio() {
       gullT -= dt; if (gullT < 0) { gullT = 7 + Math.random() * 14; gull(); if (Math.random() < 0.5) setTimeout(gull, 280); }
     },
     dispose() {
-      removeEventListener('pointerdown', kick, true); removeEventListener('keydown', kick, true);
+      unhook();
       document.removeEventListener('visibilitychange', vis);
       if (ac) ac.close();
     },

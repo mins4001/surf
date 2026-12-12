@@ -4,7 +4,7 @@
    파도 좌표로 계산한다: u = 부서지는 곳(xb)에서 옆(+x)으로 앞선 거리, v = 마루(zc)에서 해변 쪽(+z)으로 내려온 거리.
    이 좌표에서 파도 면은 거의 멈춰 있으므로 선수는 u·v·속도 s·진행 각 th(0 = 파도와 나란히, + = 해변 쪽으로 내려감)만 가진다.
    핵심 고리: 가만히 있으면 앞면 아래로 미끄러져 내려가 느려지고 → 부서지는 곳에 따라잡혀 넘어진다. 위로 올라가면 속도를 잃고, 내려가면 얻는다. */
-import { rideState, waterAt, RIDE, RUN, startRun, endRun, peelDist, RUN_FADE } from './ocean.js?v=13';
+import { rideState, waterAt, RIDE, RUN, startRun, endRun, peelDist, RUN_FADE } from './ocean.js?v=14';
 
 const G = 9.8;
 export const TUNE = {

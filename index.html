@@ -75,6 +75,67 @@
   #over .btn.pri[disabled] { opacity: .35; }
   #over .ghost { margin-top: 6px; padding: 12px 18px; background: none; color: var(--sub); font-size: 14px; font-weight: 700; }
 
+
+  /* ===== b14 시작 화면 위 귀퉁이: 꾸미기(왼쪽) · 설정(오른쪽) — 유리 단추 ===== */
+  .corner { position: absolute; top: calc(14px + env(safe-area-inset-top)); height: 44px; display: flex; align-items: center; gap: 7px; color: #fff;
+    background: var(--glass); border: 1px solid var(--line); -webkit-backdrop-filter: blur(12px); backdrop-filter: blur(12px);
+    border-radius: 999px; box-shadow: 0 6px 20px rgba(4, 30, 70, .16); transition: transform .12s, background .2s; z-index: 2; }
+  .corner:active { transform: scale(.94); background: rgba(255, 255, 255, .26); }
+  .corner svg { width: 21px; height: 21px; flex: none; }
+  #closetBtn { left: 14px; padding: 0 16px 0 13px; font-size: 14px; font-weight: 800; letter-spacing: -.01em; }
+  #setBtn { right: 14px; width: 44px; justify-content: center; }
+  #title .top { padding-top: calc(76px + env(safe-area-inset-top)); }
+
+  /* ===== b14 꾸미기: 위는 실제 선수(카메라가 다가감), 아래는 흰 판 ===== */
+  #closet { justify-content: space-between; background: linear-gradient(to bottom, rgba(8, 36, 72, .42) 0%, rgba(8, 36, 72, 0) 22%); }
+  #closet .bar { display: flex; align-items: center; justify-content: space-between; padding: calc(14px + env(safe-area-inset-top)) 14px 0 22px; }
+  #closet .bar h2 { margin: 0; font-size: 22px; font-weight: 900; letter-spacing: -.03em; text-shadow: 0 2px 12px rgba(4, 30, 70, .35); }
+  #closet .done { position: static; padding: 0 20px; font-size: 14px; font-weight: 800; }
+  #closet .sheet { background: rgba(255, 255, 255, .95); color: var(--ink); border-radius: 28px 28px 0 0; padding: 10px 16px calc(14px + env(safe-area-inset-bottom));
+    box-shadow: 0 -14px 40px rgba(4, 26, 56, .22); transform: translateY(30px); transition: transform .45s cubic-bezier(.2, .9, .3, 1); }
+  #closet:not(.off) .sheet { transform: none; }
+  #closet .grab { width: 38px; height: 4px; border-radius: 4px; background: #d3dce6; margin: 0 auto 12px; }
+  .tabs { display: flex; padding: 4px; border-radius: 999px; background: #edf2f7; margin-bottom: 14px; }
+  .tab { flex: 1; padding: 10px 0; border-radius: 999px; background: none; color: var(--sub); font-size: 14px; font-weight: 800; transition: background .2s, color .2s, box-shadow .2s; }
+  .tab.on { background: #fff; color: var(--ink); box-shadow: 0 2px 10px rgba(11, 42, 74, .12); }
+  .grid { display: grid; grid-template-columns: repeat(4, 1fr); gap: 10px 8px; max-height: 38dvh; overflow-y: auto; touch-action: pan-y; padding: 2px 2px 6px;
+    -webkit-overflow-scrolling: touch; scrollbar-width: none; }
+  .grid::-webkit-scrollbar { display: none; }
+  .cell { background: none; padding: 0; color: var(--ink); display: flex; flex-direction: column; align-items: center; gap: 5px; }
+  .cell .ph { position: relative; width: 100%; aspect-ratio: 1; border-radius: 18px; overflow: hidden; background: linear-gradient(160deg, #e8f2fa, #d3e4f1);
+    box-shadow: inset 0 0 0 1px rgba(11, 42, 74, .06); transition: box-shadow .2s, transform .12s; }
+  .cell:active .ph { transform: scale(.95); }
+  .cell canvas { width: 100%; height: 100%; display: block; opacity: 0; transition: opacity .3s; }
+  .cell.ok canvas { opacity: 1; }
+  .cell:not(.ok) .ph::after { content: ''; position: absolute; inset: 0; background: linear-gradient(100deg, transparent 30%, rgba(255, 255, 255, .55) 50%, transparent 70%) -100% 0 / 200% 100%; animation: shimmer 1.3s infinite; }
+  @keyframes shimmer { to { background-position: 100% 0; } }
+  .cell .sw { position: absolute; right: 6px; bottom: 6px; width: 14px; height: 14px; border-radius: 50%; box-shadow: 0 0 0 2px #fff, 0 1px 4px rgba(0, 0, 0, .25); }
+  .cell.on .ph { box-shadow: inset 0 0 0 2.5px var(--ink); }
+  .cell.on .ph::before { content: ''; position: absolute; left: 6px; top: 6px; width: 18px; height: 18px; border-radius: 50%; z-index: 1;
+    background: var(--ink) url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 18 18'%3E%3Cpath d='M5 9.2l2.6 2.5L13 6.4' fill='none' stroke='%23fff' stroke-width='2.2' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E") center / 18px; }
+  .cell .nm { font-size: 11.5px; font-weight: 700; letter-spacing: -.02em; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 100%; color: #34506d; }
+  .cell.on .nm { color: var(--ink); font-weight: 800; }
+
+  /* ===== b14 설정: 게임 오버와 같은 흰 카드 ===== */
+  #settings { align-items: center; justify-content: center; background: rgba(6, 26, 52, .32); -webkit-backdrop-filter: blur(3px); backdrop-filter: blur(3px); }
+  #settings .card { width: min(84%, 310px); padding: 24px 20px 12px; border-radius: 28px; background: rgba(255, 255, 255, .95); color: var(--ink);
+    box-shadow: 0 24px 60px rgba(4, 26, 56, .35); transform: translateY(14px) scale(.97); transition: transform .45s cubic-bezier(.2, .9, .3, 1.2); }
+  #settings:not(.off) .card { transform: none; }
+  #settings .label { text-align: center; }
+  #settings h3 { margin: 6px 0 16px; text-align: center; font-size: 22px; font-weight: 900; letter-spacing: -.03em; }
+  .row { display: flex; align-items: center; gap: 12px; padding: 14px 4px; border-top: 1px solid #edf1f5; }
+  .row .ic { width: 38px; height: 38px; border-radius: 12px; background: #eef4fa; display: grid; place-items: center; flex: none; }
+  .row .ic svg { width: 20px; height: 20px; }
+  .row .tx { flex: 1; min-width: 0; }
+  .row b { display: block; font-size: 15px; font-weight: 800; letter-spacing: -.02em; }
+  .row small { display: block; margin-top: 2px; font-size: 12px; font-weight: 500; color: var(--sub); line-height: 1.35; }
+  .sw2 { position: relative; width: 50px; height: 30px; border-radius: 999px; background: #d3dce6; flex: none; transition: background .25s; padding: 0; }
+  .sw2::after { content: ''; position: absolute; left: 3px; top: 3px; width: 24px; height: 24px; border-radius: 50%; background: #fff; box-shadow: 0 2px 6px rgba(11, 42, 74, .25); transition: transform .25s cubic-bezier(.3, .9, .4, 1.2); }
+  .sw2[aria-checked="true"] { background: var(--ink); }
+  .sw2[aria-checked="true"]::after { transform: translateX(20px); }
+  #settings .ghost { display: block; width: 100%; margin-top: 4px; padding: 12px 0; background: none; color: var(--sub); font-size: 14px; font-weight: 700; border-top: 1px solid #edf1f5; }
+  #over .label, #settings .label { font-size: 11px; font-weight: 800; letter-spacing: .34em; color: var(--sub); margin-left: .34em; }
+
   /* 화면 바꿀 때 잠깐 하얗게(파도가 바뀌는 순간을 가림) */
   #fade { position: absolute; inset: 0; background: #eaf6ff; opacity: 0; pointer-events: none; transition: opacity .3s; }
   #fade.on { opacity: 1; }
@@ -96,6 +157,8 @@
   </div>
 
   <div id="title" class="screen">
+    <button class="corner" id="closetBtn" aria-label="꾸미기"><svg viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M8.5 3.5 4 6l1.6 4.2 2.4-.9V20.5h8V9.3l2.4.9L20 6l-4.5-2.5c-.4 1.6-1.8 2.7-3.5 2.7S8.9 5.1 8.5 3.5z"/></svg>꾸미기</button>
+    <button class="corner" id="setBtn" aria-label="설정"><svg viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/></svg></button>
     <div class="top">
       <div class="kicker">ENDLESS WAVE</div>
       <h1><span>SURF</span></h1>
@@ -109,6 +172,27 @@
         <div><svg viewBox="0 0 26 26" fill="none" stroke="#fff" stroke-width="2" stroke-linecap="round"><circle cx="9" cy="13" r="4"/><circle cx="17" cy="13" r="4"/></svg><b>두 번 톡</b>펌핑 · 가속</div>
         <div><svg viewBox="0 0 26 26" fill="none" stroke="#fff" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M13 22V5M8 10l5-5 5 5"/></svg><b>위로 쓸기</b>점프</div>
       </div>
+    </div>
+  </div>
+
+  <div id="closet" class="screen off">
+    <div class="bar"><h2>꾸미기</h2><button class="corner done" id="closetDone">완료</button></div>
+    <div class="sheet">
+      <div class="grab"></div>
+      <div class="tabs"><button class="tab on" data-tab="uni">유니폼</button><button class="tab" data-tab="hair">헤어</button></div>
+      <div class="grid"></div>
+    </div>
+  </div>
+
+  <div id="settings" class="screen off">
+    <div class="card">
+      <div class="label">SETTINGS</div>
+      <h3>설정</h3>
+      <div class="row"><span class="ic"><svg viewBox="0 0 24 24" fill="none" stroke="#0b2a4a" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v2M5.6 5.6l1.4 1.4M3 12h2M19 12h2M17 7l1.4-1.4M7 16a5 5 0 1 1 10 0M3 19h18"/></svg></span>
+        <span class="tx"><b>시간 흐름</b><small id="todTxt">새벽부터 밤까지 시간이 흐릅니다</small></span><button class="sw2" id="todSw" role="switch" aria-checked="true" aria-label="시간 흐름"></button></div>
+      <div class="row"><span class="ic"><svg viewBox="0 0 24 24" fill="none" stroke="#0b2a4a" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M11 5 6 9H3v6h3l5 4V5z"/><path d="M15.5 8.5a5 5 0 0 1 0 7M18.5 5.5a9 9 0 0 1 0 13"/></svg></span>
+        <span class="tx"><b>소리</b><small id="sndTxt">파도·물살·갈매기 소리</small></span><button class="sw2" id="sndSw" role="switch" aria-checked="true" aria-label="소리"></button></div>
+      <button class="ghost" id="setClose">닫기</button>
     </div>
   </div>
 
@@ -127,6 +211,6 @@
   <div id="dbg"></div>
   <div id="build"></div>
 </div>
-<script type="module" src="./surf.js?v=13"></script>
+<script type="module" src="./surf.js?v=14"></script>
 </body>
 </html>

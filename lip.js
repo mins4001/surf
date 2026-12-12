@@ -2,8 +2,8 @@
    바다 메시는 높이 지도라 위로 겹쳐 말리는 모양을 못 그리므로, 마루 줄(crestAt)을 따라 따로 휘어진 띠를 매 프레임 CPU 로 잇는다.
    립 세기 k: 부서지는 곳 바로 앞이 가장 크게 말리고(배럴), 앞으로 7m 가면 0(아직 안 말린 숄더), 부서진 뒤로는 무너지며 흰 거품이 된다. */
 import * as THREE from 'three';
-import { TINT } from './daytime.js?v=13';
-import { crestAt } from './ocean.js?v=13';
+import { TINT } from './daytime.js?v=14';
+import { crestAt } from './ocean.js?v=14';
 
 const sstep = (a, b, x) => { const u = Math.min(1, Math.max(0, (x - a) / (b - a))); return u * u * (3 - 2 * u); };
 

@@ -6,7 +6,7 @@
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import * as SkeletonUtils from 'three/addons/utils/SkeletonUtils.js';
-import { mkParts, mkRecolor, texStats, headFit, hemSplit, shoeLine } from './p3d-parts.js?v=1';
+import { mkParts, mkRecolor, texStats, headFit, hemSplit, shoeLine, hairReady } from './p3d-parts.js?v=1';
 
 const MODEL_URL = './assets/p3d/stick.glb?v=1';
 const HEIGHT = 1.5;        /* 발~머리 가운데 높이 m (원래 머리는 숨기고 구형 머리를 얹으므로 키는 약 1.7) */
@@ -87,6 +87,19 @@ function drawFace(g, x, y, hr) {
    출처: 맞드라이브 index.html DEF_EQ·TEAMS.t8, p3d-stick.js partsSet·uniTex */
 const LOOK = { hairId: 'hair:std', hairCol: '#2a211e', skin: '#fffaf2', shoe: '#f2f2f4',
   uni: { url: './assets/p3d/uni-stick/t8.png?v=1127s', shirt: '#0d0d0f', sleeve: '#141416', trim: '#f2f2f2', shorts: '#3a3f52' } };
+/* b14 꾸미기: 유니폼 색. black = 기본(구운 무늬 t8), 나머지는 모델 기본 그림에 색만 바꿔 입힘(셔츠·소매·테두리·반바지) */
+export const UNIS = [
+  { id: 'black', name: '블랙', shirt: '#0d0d0f', sleeve: '#141416', trim: '#f2f2f2', shorts: '#3a3f52' },
+  { id: 'red', name: '빨강', shirt: '#d8262e', sleeve: '#c41f27', trim: '#ffffff', shorts: '#1f2130' },
+  { id: 'blue', name: '파랑', shirt: '#1f4fd1', sleeve: '#1a45bb', trim: '#ffffff', shorts: '#17214a' },
+  { id: 'sky', name: '하늘', shirt: '#5cbcf2', sleeve: '#4aa9e0', trim: '#ffffff', shorts: '#23507c' },
+  { id: 'yellow', name: '노랑', shirt: '#ffd02a', sleeve: '#f2c11c', trim: '#1b1b22', shorts: '#1b1b22' },
+  { id: 'green', name: '초록', shirt: '#1f9b5a', sleeve: '#198a4f', trim: '#ffffff', shorts: '#133c2b' },
+  { id: 'orange', name: '주황', shirt: '#ff7a1f', sleeve: '#ef6c12', trim: '#ffffff', shorts: '#2a2a33' },
+  { id: 'pink', name: '분홍', shirt: '#ff86b4', sleeve: '#f272a4', trim: '#ffffff', shorts: '#3b2a42' },
+  { id: 'purple', name: '보라', shirt: '#7a4ad8', sleeve: '#6a3dc4', trim: '#ffffff', shorts: '#251a45' },
+  { id: 'white', name: '화이트', shirt: '#f4f4f6', sleeve: '#e6e6ec', trim: '#1b1b22', shorts: '#2c3040' },
+];
 
 /* 서핑보드: 뾰족한 노즈·둥근 테일 평면도를 두께만큼 밀어낸 판 + 잉크 껍데기 */
 function makeBoard(disposables) {
@@ -133,6 +146,7 @@ export function createRider(scene) {
   root.add(body);
   scene.add(root);
 
+  let uniId = 'black', baseMap = null, uniMap = null;
   let calibN = 0, FT = { L_: { sole: ANKLE, down: 0 }, R_: { sole: ANKLE, down: 0 } }, MX0 = 0, MZ0 = 0, bodyMesh = null, ready = false, B = {}, REST = {}, model = null, crouch0 = 0, ankleH = 0.08, LT = 0, LC = 0, HM = null, BASEC = null, parts = null, HGr = null;
 
   new GLTFLoader().load(MODEL_URL, gl => {
@@ -188,9 +202,9 @@ export function createRider(scene) {
       RU.uShoe.value.set(LOOK.shoe); RU.uShoeS.value.set('#d6d6dc'); RU.uShoeA.value.set('#000'); RU.uShoeX.value = 0; RU.uShoeG.value = 0;
       RU.uSkin.value.set(LOOK.skin);
       RU.uPurL.value = B0.p.l; RU.uOrgL.value = B0.o.l; RU.uWhtL.value = B0.w.l; RU.uRc.value = 1;
-      const U = LOOK.uni;
-      RU.uShirt.value.set(U.shirt); RU.uSleeve.value.set(U.sleeve); RU.uTrim.value.set(U.trim); RU.uShorts.value.set(U.shorts);
-      wearUni(bodyMesh, U.url);
+      baseMap = bodyMesh.material.map;
+      applyUni();
+      wearUni(bodyMesh, LOOK.uni.url);
     }
     for (const n in B) REST[n] = B[n].quaternion.clone();
     const LT0 = P('L_Calf').distanceTo(P('L_Thigh')) / body.getWorldScale(new THREE.Vector3()).y;
@@ -229,12 +243,22 @@ export function createRider(scene) {
       const x = c.getContext('2d'); x.drawImage(base.image, 0, 0, w, h); x.drawImage(im, 0, 0, w, h);
       const t = new THREE.CanvasTexture(c); t.flipY = false; t.colorSpace = THREE.SRGBColorSpace; t.wrapS = base.wrapS; t.wrapT = base.wrapT; t.anisotropy = 4;
       const mt = new THREE.Texture(im); mt.flipY = false; mt.needsUpdate = true;
-      o.material.map = t; o.material.needsUpdate = true;
-      RU.uUm.value = mt; RU.uUn.value = 1;
+      uniMap = t; RU.uUm.value = mt; applyUni();
       disposables.push(t, mt);
     };
     im.onerror = () => console.warn('uni load', url);
     im.src = url;
+  }
+
+  /* b14 유니폼 색 입히기: black 은 구운 무늬 그림(uniMap, 무늬 칸은 색 바꾸기 끔), 다른 색은 기본 그림(baseMap)에 색만 바꿈.
+     그림만 바꿔 끼우므로 셰이더를 다시 만들지 않는다(썸네일 찍을 때 잠깐 바꿨다 돌려도 됨) */
+  function applyUni() {
+    const U = UNIS.find(u => u.id === uniId) || UNIS[0], blk = U.id === 'black';
+    RU.uShirt.value.set(U.shirt); RU.uSleeve.value.set(U.sleeve); RU.uTrim.value.set(U.trim); RU.uShorts.value.set(U.shorts);
+    if (!bodyMesh) return;
+    const m = blk && uniMap ? uniMap : baseMap;
+    if (m && bodyMesh.material.map !== m) bodyMesh.material.map = m;
+    RU.uUn.value = blk && uniMap ? 1 : 0;
   }
 
   /* 다리 2관절 IK: 엉덩이에서 발목 목표까지, 무릎은 pole 쪽으로 */
@@ -333,6 +357,16 @@ export function createRider(scene) {
   return {
     root,
     get ready() { return ready; },
+    /* b14 꾸미기 */
+    get uni() { return uniId; },
+    get hair() { return PSET.hairId; },
+    setUni(id) { uniId = id; applyUni(); },
+    setHair(id) { PSET.hairId = id; if (parts) try { parts.set(PSET); } catch (e) { } },
+    hairReady: id => hairReady(id),
+    get hasHead() { return !!HGr; },
+    headWorld(v) { return HGr ? HGr.getWorldPosition(v) : v.set(0, 1.6, 0); },
+    get headGroup() { return HGr; },
+    get bodyGroup() { return body; },
     /* 자세. g = { crouch 0~1 무릎 굽힘, lean -1~1 몸 전체가 도는 안쪽으로 기우는 정도(+ = 가슴 쪽, 옆 가속도에서 옴),
        fore -1~1 앞발/뒷발 무게(+ = 앞발, 가속할 때), turn -1~1 도는 빠르기, pump 0~1, air bool, fall bool,
        look -1~1 가는 쪽(+ 아래), foam 0~1 거품이 가까운 정도, speed m/s }  t 시간, dt 프레임 간격 */

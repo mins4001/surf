@@ -1,16 +1,17 @@
 /* surf.js — 게임 루프·카메라(세로 화면)·화면 정보·성능 조절. 조작으로 끝없는 파도를 타고, 버틴 초가 점수(play.js).
    그리기 순서: 장면 → 카툰 바깥 윤곽선 → 집중선 */
 import * as THREE from 'three';
-import { createOcean, rideState, waterAt, RIDE, eventAt } from './ocean.js?v=13';
-import { createRider } from './rider.js?v=13';
-import { createPlay } from './play.js?v=13';
-import { createWake } from './fx.js?v=13';
-import { createSky } from './sky.js?v=13';
-import { createAudio } from './audio.js?v=13';
-import { createLip } from './lip.js?v=13';
-import { DAY, updateDay } from './daytime.js?v=13';
+import { createOcean, rideState, waterAt, RIDE, eventAt } from './ocean.js?v=14';
+import { createRider } from './rider.js?v=14';
+import { createPlay } from './play.js?v=14';
+import { createWake } from './fx.js?v=14';
+import { createSky } from './sky.js?v=14';
+import { createAudio } from './audio.js?v=14';
+import { createLip } from './lip.js?v=14';
+import { DAY, updateDay, setDayFlow } from './daytime.js?v=14';
+import { createCloset } from './closet.js?v=14';
 
-export const SURF_BUILD = 13;
+export const SURF_BUILD = 14;
 
 const stage = document.getElementById('stage');
 const mobile = matchMedia('(pointer:coarse)').matches;
@@ -50,7 +51,11 @@ const S = play.S;
 const wake = createWake(scene, { mobile });
 const sky = createSky(scene, { mobile });
 const lip = createLip(scene, { mobile });
-const audio = createAudio();
+/* b14 설정(폰에 저장 surf.set): 시간 흐름 · 소리 — 둘 다 기본 켬 */
+const SET = { tod: true, snd: true };
+try { Object.assign(SET, JSON.parse(localStorage.getItem('surf.set') || '{}')); } catch (_) { }
+setDayFlow(SET.tod, true);
+const audio = createAudio({ on: SET.snd });
 
 /* 카툰 바깥 윤곽선 — 인게임 GPUOUT 방식(출처: 맞드라이브 p3d-stick.js outInit): 선수·보드만 임시 화면에 흰 실루엣으로 그리고,
    둘레 여러 방향의 실루엣을 겹쳐 찍은 바깥쪽만 먹색(#15141c)으로 칠해 화면에 얹는다. 얼굴·눈·입 안쪽엔 선이 생기지 않는다 */
@@ -142,7 +147,24 @@ const sec = x => x.toFixed(1);
 const last = {};
 const put = (k, el, v, f) => { if (last[k] !== v) { last[k] = v; f ? f(v) : (el.textContent = v); } };
 /* 판 위 누름이 조작으로 번지지 않게 막는다 */
-for (const el of [titleEl, overEl]) el.addEventListener('pointerdown', e => e.stopPropagation());
+const closetEl = $('closet'), setEl = $('settings');
+for (const el of [titleEl, overEl, closetEl, setEl]) el.addEventListener('pointerdown', e => e.stopPropagation());
+/* b14 꾸미기·설정 */
+const closet = createCloset({ renderer, rider, scene, root: closetEl });
+$('closetBtn').addEventListener('click', () => { closet.show(true); screen = 'closet'; });
+$('closetDone').addEventListener('click', () => { closet.show(false); screen = 'title'; });
+const sw = (id, v) => $(id).setAttribute('aria-checked', String(v));
+function showSet() {
+  sw('todSw', SET.tod); sw('sndSw', SET.snd);
+  $('todTxt').textContent = SET.tod ? '새벽부터 밤까지 시간이 흐릅니다' : '꺼짐 · 맑은 낮으로 고정';
+  $('sndTxt').textContent = SET.snd ? '파도·물살·갈매기 소리' : '꺼짐';
+}
+const saveSet = () => { try { localStorage.setItem('surf.set', JSON.stringify(SET)); } catch (_) { } showSet(); };
+$('setBtn').addEventListener('click', () => { showSet(); setEl.classList.remove('off'); });
+$('setClose').addEventListener('click', () => setEl.classList.add('off'));
+setEl.addEventListener('click', e => { if (e.target === setEl) setEl.classList.add('off'); });
+$('todSw').addEventListener('click', () => { SET.tod = !SET.tod; setDayFlow(SET.tod); saveSet(); });
+$('sndSw').addEventListener('click', () => { SET.snd = audio.setOn(!SET.snd); saveSet(); });
 /* 화면 바꾸기: 잠깐 하얗게 덮고(파도가 바뀌는 순간을 가림) 바꾼 뒤 걷어 낸다 */
 let busy = false;
 function swap(fn) {
@@ -153,8 +175,8 @@ $('start').addEventListener('click', () => swap(() => { play.restart(false); scr
 retryEl.addEventListener('click', () => { if (play.canRestart) { play.restart(false); } });
 $('home').addEventListener('click', () => swap(() => { play.restart(true); screen = 'title'; }));
 function hud(r) {
-  const title = screen === 'title', over = !title && (S.mode === 'fall' || S.mode === 'over');
-  put('title', null, title, v => titleEl.classList.toggle('off', !v));
+  const title = screen !== 'play', over = !title && (S.mode === 'fall' || S.mode === 'over'); /* closet 도 시작 화면처럼(구경 모드) */
+  put('title', null, screen === 'title', v => titleEl.classList.toggle('off', !v));
   put('tbest', $('tbest'), S.bestT > 0 ? `최고 기록<b>${sec(S.bestT)}초</b>` : '', v => { $('tbest').innerHTML = v; $('tbest').style.visibility = v ? '' : 'hidden'; });
   put('hud', null, !title && !over, v => hudEl.classList.toggle('off', !v));
   put('sc', null, sec(S.mode === 'wait' ? 0 : S.rideT), v => { scN.textContent = v; });
@@ -217,7 +239,8 @@ function placeBoard(t, r, dt) {
 const BACK = QS.get('cam') === 'back', SIDE = QS.get('cam') === 'side';
 const yawOff = +(QS.get('yaw') || 0); /* ?yaw= : 시험용 카메라 각도 */
 const camPos = new THREE.Vector3(), camLook = new THREE.Vector3(), want = new THREE.Vector3(), wantL = new THREE.Vector3();
-let camInit = false, fov = SIDE ? 50 : 58, camLag = 0, tk = screen === 'title' ? 1 : 0;
+let camInit = false, fov = SIDE ? 50 : 58, camLag = 0, tk = screen === 'title' ? 1 : 0, ck = 0;
+const _cw = new THREE.Vector3(), _cl = new THREE.Vector3();
 const rp = new THREE.Vector3(), camRel = new THREE.Vector3(), lookRel = new THREE.Vector3();
 function placeCamera(dt) {
   const by = board.position.y, a = yawOff;
@@ -232,6 +255,13 @@ function placeCamera(dt) {
     const far = (S.mode === 'fall' ? 1 + Math.min(1, S.endT) * 0.6 : 1) * (1 + 0.45 * tk), ah = 7.5 * far, side = 4.2 * far; /* 넘어지면 뒤로 물러나 크게 보지 않게 */
     want.set(S.x + ah * Math.cos(aa) - side * Math.sin(aa), by + 2.6 * far + 0.8 * tk, S.z + side * Math.cos(aa) + ah * Math.sin(aa));
     wantL.set(S.x, by + 0.8 + 0.4 * tk, S.z); /* 선수를 화면 가운데에 */
+  }
+  /* b14 꾸미기: 선수에게 다가가 앞쪽(가슴·노즈 사이)에서 본다. 아래 판에 가리지 않게 선수가 화면 위쪽 1/3 에 오도록 시선을 내림 */
+  ck += ((screen === 'closet' ? 1 : 0) - ck) * Math.min(1, dt * 2.5);
+  if (ck > 0.001) {
+    const ca = 0.75 + 0.12 * Math.sin(performance.now() / 1000 * 0.25), cd = 3.3;
+    _cw.set(S.x + Math.sin(ca) * cd, by + 1.25, S.z + Math.cos(ca) * cd); _cl.set(S.x, by - 0.25, S.z);
+    const e = ck * ck * (3 - 2 * ck); want.lerp(_cw, e); wantL.lerp(_cl, e);
   }
   if (QS.has('near')) { want.set(S.x + Math.sin(1.05 + a) * 4.6, by + 1.5, S.z + Math.cos(1.05 + a) * 4.6); wantL.set(S.x, by + 0.75, S.z); } /* ?near : 시험용 근접 카메라 */
   /* 따라가기는 선수 기준 상대 자리로 섞는다(파도가 통째로 움직여도 카메라가 밀리지 않게).
@@ -272,6 +302,7 @@ function frame() {
   hud(r);
   if (dbg) dbg.textContent = JSON.stringify({ fps: fpsTxt, scr: screen, t: +t.toFixed(2), mode: S.mode, why: S.why, u: +S.u.toFixed(2), v: +S.v.toFixed(2), s: +S.s.toFixed(2), th: +S.th.toFixed(2), air: S.air, rideT: +S.rideT.toFixed(1), rides: S.rides, best: +S.best.toFixed(2), jumps: S.jumps, pumps: S.pumps, sole: QS.has('sole') ? rider.soleGap() : 0 });
   if (QS.has('sole') && rider.ready) { const g = rider.soleGap(); console.log('SOLE', JSON.stringify(g), S.mode, S.air ? 'air' : '', S.th.toFixed(2), S.dth.toFixed(2), t.toFixed(2)); } /* ?sole : 시험용 발바닥 높이 */
+  closet.tick(); /* 썸네일(실제 착장 샷)은 메인 그리기 전에 화면 귀퉁이에 찍고 복사 → 바로 덮어 그림 */
   renderer.render(scene, camera);
   renderOutline();
   renderSpeedLines(dt, t);
