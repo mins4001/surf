@@ -2,13 +2,14 @@
    바다 메시는 높이 지도라 위로 겹쳐 말리는 모양을 못 그리므로, 마루 줄(crestAt)을 따라 따로 휘어진 띠를 매 프레임 CPU 로 잇는다.
    립 세기 k: 부서지는 곳 바로 앞이 가장 크게 말리고(배럴), 앞으로 7m 가면 0(아직 안 말린 숄더), 부서진 뒤로는 무너지며 흰 거품이 된다. */
 import * as THREE from 'three';
-import { crestAt } from './ocean.js?v=11';
+import { TINT } from './daytime.js?v=12';
+import { crestAt } from './ocean.js?v=12';
 
 const sstep = (a, b, x) => { const u = Math.min(1, Math.max(0, (x - a) / (b - a))); return u * u * (3 - 2 * u); };
 
 export function createLip(scene, { mobile }) {
   /* ===== 립 띠: 열(옆 x) × 줄(말리는 각) ===== */
-  const NC = mobile ? 56 : 76, NR = 16, U0 = -7; let U1 = 11; /* b11: 끝 열(U1)은 선수 앞 5m 까지 매 프레임 늘어남 */
+  const NC = mobile ? 56 : 76, NR = 16, U0 = -7; let U1 = 11; /* 끝 열(U1)은 선수 앞 1.5m 까지 매 프레임 늘어남 */
   const pos = new Float32Array(NC * NR * 3), aF = new Float32Array(NC * NR), aB = new Float32Array(NC * NR);
   const idx = [];
   for (let i = 0; i < NC - 1; i++) for (let j = 0; j < NR - 1; j++) {
@@ -23,12 +24,13 @@ export function createLip(scene, { mobile }) {
   g.setIndex(idx);
   /* 카툰: 바깥(하늘 쪽)은 햇빛 비친 청록 → 끝은 흰 거품, 안쪽(배럴 속)은 진한 파랑. 끝 가장자리는 노이즈로 들쭉날쭉 */
   const mat = new THREE.ShaderMaterial({
-    uniforms: { uTime: { value: 0 } },
+    uniforms: { uTime: { value: 0 }, uTint: TINT },
     side: THREE.DoubleSide,
     vertexShader: /* glsl */`
       attribute float aF; attribute float aB; varying float vF; varying float vB; varying vec3 vW;
       void main(){ vF = aF; vB = aB; vec4 wp = modelMatrix * vec4(position, 1.0); vW = wp.xyz; gl_Position = projectionMatrix * viewMatrix * wp; }`,
     fragmentShader: /* glsl */`
+      uniform vec3 uTint;
       uniform float uTime; varying float vF; varying float vB; varying vec3 vW;
       float hash(vec2 p){ return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
       float vnoise(vec2 p){ vec2 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 * f);
@@ -45,6 +47,7 @@ export function createLip(scene, { mobile }) {
         col = mix(col, vec3(0.78, 0.93, 1.0), rim * 0.8);
         col = mix(col, vec3(1.0), foam);
         gl_FragColor = vec4(col, 1.0);
+        gl_FragColor.rgb *= uTint; /* b12 시간대 빛 */
         #include <colorspace_fragment>
       }`,
   });
@@ -60,7 +63,7 @@ export function createLip(scene, { mobile }) {
   pg.setAttribute('aR', new THREE.BufferAttribute(ratio, 1).setUsage(THREE.DynamicDrawUsage));
   pg.setAttribute('aS', new THREE.BufferAttribute(size, 1).setUsage(THREE.DynamicDrawUsage));
   const pm = new THREE.ShaderMaterial({
-    uniforms: { uScale: { value: 400 } },
+    uniforms: { uScale: { value: 400 }, uTint: TINT },
     transparent: true, depthWrite: false,
     vertexShader: /* glsl */`
       attribute float aR; attribute float aS; uniform float uScale; varying float vR;
@@ -69,10 +72,12 @@ export function createLip(scene, { mobile }) {
         gl_Position = projectionMatrix * mv; }`,
     /* 카툰 뭉게 물보라: 흰 속 + 아래쪽 하늘색 그늘, 끝은 딱 끊고 늙으면 옅어짐 */
     fragmentShader: /* glsl */`
+      uniform vec3 uTint;
       varying float vR;
       void main(){ vec2 q = gl_PointCoord * 2.0 - 1.0; float d = dot(q, q); if (d > 1.0) discard;
         vec3 c = mix(vec3(1.0), vec3(0.74, 0.89, 0.99), step(0.25, q.y + d * 0.35) * 0.85);
         gl_FragColor = vec4(c, (1.0 - smoothstep(0.9, 1.0, d)) * (1.0 - smoothstep(0.55, 1.0, vR)) * 0.95);
+        gl_FragColor.rgb *= uTint; /* b12 시간대 빛 */
         #include <colorspace_fragment>
       }`,
   });
@@ -92,14 +97,15 @@ export function createLip(scene, { mobile }) {
     mesh,
     update(dt, t, r, uR = 4, xR = 0, hR = -99, zR = 0) { /* uR: 선수가 부서지는 곳보다 앞선 거리 — 선수 머리 위까지 터널로 덮음 */
       mat.uniforms.uTime.value = t;
-      const A = r.A, on = sstep(1.2, 2.6, A);
-      U1 = Math.max(8, uR + 6);
+      const A = r.A, on = sstep(1.2, 2.6, A) * (r.barrel || 0); /* b12: 평소엔 립 없음(b8 파도), 배럴 변주 때만 */
+      U1 = Math.max(4, uR + 1.5);
       for (let i = 0; i < NC; i++) {
         const u = U0 + (U1 - U0) * i / (NC - 1);
         crestAt(r.xb + u, t, r, c);
         /* 말림(b11 터널): 부서지는 곳부터 선수 바로 앞(uR+0.5)까지 끝까지 말려 선수 머리 위를 덮고, 그 앞 4.5m 에 걸쳐 풀림(터널 입구).
            뒤로는 무너지며 흰 거품. 립은 위로 솟았다가(up) 선수 머리 위 ~0.5m 를 지나 해변 쪽 1.8m 앞 물에 떨어짐 */
-        const k = on * (u >= 0 ? 1 - sstep(uR + 0.5, uR + 5, u) : sstep(-6.5, 0, u));
+        /* b12: 터널은 선수 바로 뒤에서 풀림 → 선수는 터널 입구에서 빠져나오는 모습, 앞쪽 카메라가 지붕에 막히지 않음(b11 은 82% 가림) */
+        const k = on * (u >= 0 ? 1 - sstep(uR - 1.2, uR + 0.8, u) : sstep(-6.5, 0, u));
         const br = 1 - sstep(-2, 0.6, u);
         const fm = Math.PI * (0.22 + 0.4 * k), Rz = 0.7 * A * k, Ry = 0.78 * A * k;
         let up = 0.32 * A * k;

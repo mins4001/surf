@@ -1,28 +1,35 @@
-/* sky.js — 하늘 돔(위 파랑 → 수평선 옅은 하늘색, 해와 햇무리) + 3D 뭉게구름 + 3D 갈매기.
+/* sky.js — 하늘 돔(위 파랑 → 수평선 옅은 하늘색, 해와 햇무리, b12 달·별) + 3D 뭉게구름 + 3D 갈매기.
+   b12: 색·해 방향은 daytime.js DAY(새벽~밤)를 따른다. 구름·갈매기 수를 늘림(구름 가까운 것도 섞음, 갈매기 무리를 넓게).
    하늘·구름은 카메라를 따라다니고(멀리 있는 것처럼), 구름은 바람에 천천히 흐르며 카메라 둘레로 감아 돈다.
    갈매기는 선수 앞 위쪽 하늘을 빙빙 돌며 날갯짓·활공을 섞는다. 모든 형상·재질은 dispose 목록에 모은다. */
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
-import { SKY } from './ocean.js?v=11';
+import { DAY } from './daytime.js?v=12';
 
 export function createSky(scene, { mobile }) {
   const own = [];
-  const SUN = new THREE.Vector3(...SKY.sun).normalize();
+  const SUN = DAY.dir;
 
   /* ===== 하늘 돔 ===== */
   const domeGeo = new THREE.SphereGeometry(520, 32, 16);
   const domeMat = new THREE.ShaderMaterial({
-    uniforms: { uTop: { value: new THREE.Color(SKY.top) }, uHor: { value: new THREE.Color(SKY.hor) }, uSun: { value: SUN } },
+    uniforms: { uTop: { value: DAY.top }, uHor: { value: DAY.hor }, uSun: { value: SUN }, uSunC: { value: DAY.lc }, uSunA: { value: 1 }, uMoonA: { value: 0 }, uStars: { value: 0 }, uTime: { value: 0 } },
     side: THREE.BackSide, depthWrite: false, fog: false,
     vertexShader: 'varying vec3 vD; void main(){ vD = normalize(position); gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }',
     fragmentShader: /* glsl */`
-      uniform vec3 uTop, uHor, uSun; varying vec3 vD;
+      uniform vec3 uTop, uHor, uSun, uSunC; uniform float uSunA, uMoonA, uStars, uTime; varying vec3 vD;
+      float h3(vec3 p){ return fract(sin(dot(p, vec3(127.1, 311.7, 74.7))) * 43758.5453); }
       void main(){ vec3 d = normalize(vD); float h = max(d.y, 0.0);
         vec3 c = mix(uHor, uTop, pow(smoothstep(0.0, 0.75, h), 0.7));
-        c = mix(c, vec3(1.0, 0.98, 0.92), (1.0 - smoothstep(0.0, 0.08, h)) * 0.35); /* 수평선 바로 위 밝은 띠 */
+        c = mix(c, mix(uHor, vec3(1.0, 0.98, 0.92), 0.6), (1.0 - smoothstep(0.0, 0.08, h)) * 0.35); /* 수평선 바로 위 밝은 띠 */
+        /* 별: 방향을 칸으로 나눠 드문드문, 반짝임 */
+        vec3 q = floor(d * 260.0); float st = step(0.9982, h3(q)) * smoothstep(0.04, 0.3, d.y) * (0.6 + 0.4 * sin(uTime * 2.0 + h3(q + 1.0) * 40.0));
+        c = mix(c, vec3(1.0), st * uStars);
         float s = max(dot(d, uSun), 0.0);
-        c += vec3(1.0, 0.93, 0.75) * (pow(s, 12.0) * 0.25 + pow(s, 120.0) * 0.5); /* 햇무리 */
-        c = mix(c, vec3(1.0, 0.99, 0.9), smoothstep(0.9993, 0.9996, s)); /* 해 */
+        c += mix(uSunC, vec3(1.0, 0.93, 0.75), 0.4) * (pow(s, 12.0) * 0.3 + pow(s, 120.0) * 0.5) * uSunA; /* 햇무리(노을이면 주황) */
+        c = mix(c, mix(uSunC, vec3(1.0, 0.99, 0.9), 0.5), smoothstep(0.9993, 0.9996, s) * uSunA); /* 해 */
+        c += vec3(0.6, 0.7, 1.0) * pow(s, 60.0) * 0.18 * uMoonA; /* 달무리 */
+        c = mix(c, vec3(0.93, 0.95, 1.0), smoothstep(0.99955, 0.99975, s) * uMoonA); /* 달 */
         gl_FragColor = vec4(c, 1.0);
         #include <colorspace_fragment>
       }`,
@@ -33,15 +40,15 @@ export function createSky(scene, { mobile }) {
 
   /* ===== 3D 뭉게구름: 공 여러 개를 합친 덩어리. 위는 햇빛에 하얗고 아래는 푸르스름한 그늘(카툰 2단 + 부드러운 경계) ===== */
   const cloudMat = new THREE.ShaderMaterial({
-    uniforms: { uSun: { value: SUN }, uHor: { value: new THREE.Color(SKY.hor) } },
+    uniforms: { uSun: { value: SUN }, uHor: { value: DAY.hor }, uLit: { value: DAY.cl }, uShade: { value: DAY.cs } },
     vertexShader: 'varying vec3 vN; varying vec3 vW; void main(){ vN = normalize(mat3(modelMatrix) * normal); vec4 w = modelMatrix * vec4(position, 1.0); vW = w.xyz; gl_Position = projectionMatrix * viewMatrix * w; }',
     fragmentShader: /* glsl */`
-      uniform vec3 uSun, uHor; varying vec3 vN; varying vec3 vW;
+      uniform vec3 uSun, uHor, uLit, uShade; varying vec3 vN; varying vec3 vW;
       void main(){ vec3 n = normalize(vN); float l = dot(n, uSun) * 0.5 + 0.5;
-        vec3 c = mix(vec3(0.74, 0.83, 0.95), vec3(1.0), smoothstep(0.42, 0.55, l));
-        c = mix(c, vec3(0.86, 0.92, 1.0), (1.0 - smoothstep(-0.6, 0.1, n.y)) * 0.4);
+        vec3 c = mix(uShade, uLit, smoothstep(0.42, 0.55, l));
+        c = mix(c, mix(uShade, uLit, 0.5), (1.0 - smoothstep(-0.6, 0.1, n.y)) * 0.4);
         float rim = pow(1.0 - max(dot(n, normalize(cameraPosition - vW)), 0.0), 3.0);
-        c += rim * 0.12;
+        c += rim * 0.12 * uLit;
         c = mix(c, uHor, smoothstep(250.0, 480.0, length(vW.xz - cameraPosition.xz)) * 0.7); /* 먼 구름은 하늘에 녹아듦 */
         gl_FragColor = vec4(c, 1.0);
         #include <colorspace_fragment>
@@ -64,13 +71,13 @@ export function createSky(scene, { mobile }) {
     m.computeVertexNormals();
     return m;
   }
-  const NC = mobile ? 9 : 14, SPAN = 900; /* 카메라 둘레 900m 안에서 감아 돈다 */
+  const NC = mobile ? 18 : 28, SPAN = 900; /* 카메라 둘레 900m 안에서 감아 돈다 */
   const clouds = [];
   for (let i = 0; i < NC; i++) {
     const g = cloudGeo(); own.push(g);
     const m = new THREE.Mesh(g, cloudMat);
-    const a = i / NC * Math.PI * 2 + rng() * 0.5, d = 180 + rng() * 260;
-    const c = { m, x: Math.cos(a) * d, z: Math.sin(a) * d, y: 45 + rng() * 55, s: 0.8 + rng() * 0.9 };
+    const a = i / NC * Math.PI * 2 + rng() * 0.5, d = 110 + rng() * 330;
+    const c = { m, x: Math.cos(a) * d, z: Math.sin(a) * d, y: 35 + rng() * 70, s: 0.6 + rng() * 1.1 };
     m.scale.setScalar(c.s); m.rotation.y = rng() * Math.PI;
     clouds.push(c); scene.add(m);
   }
@@ -106,10 +113,11 @@ export function createSky(scene, { mobile }) {
     g.scale.setScalar(1.5);
     return { g, wings };
   }
-  const NG = mobile ? 4 : 6, gulls = [];
+  const NG = mobile ? 9 : 14, gulls = [];
   for (let i = 0; i < NG; i++) {
     const q = makeGull(); scene.add(q.g);
-    gulls.push({ ...q, a: rng() * 6.28, rad: 9 + rng() * 14, h: 8 + rng() * 12, w: (0.18 + rng() * 0.15) * (rng() < 0.5 ? 1 : -1), ph: rng() * 6.28, glide: 0, gT: rng() * 3, ox: (rng() - 0.5) * 20, oz: (rng() - 0.5) * 10 });
+    const far = i >= NG * 0.55; /* 절반쯤은 더 멀고 높이 나는 무리 */
+    gulls.push({ ...q, a: rng() * 6.28, rad: far ? 18 + rng() * 26 : 9 + rng() * 14, h: far ? 14 + rng() * 18 : 7 + rng() * 12, w: (0.14 + rng() * 0.18) * (rng() < 0.5 ? 1 : -1), ph: rng() * 6.28, glide: 0, gT: rng() * 3, ox: (rng() - 0.5) * (far ? 50 : 24), oz: (rng() - 0.5) * (far ? 30 : 12) });
   }
   const gc = new THREE.Vector3(), prev = new THREE.Vector3();
 
@@ -117,6 +125,7 @@ export function createSky(scene, { mobile }) {
     /* 매 프레임: 카메라(하늘·구름 기준), focus = 선수 자리(갈매기가 따라오는 중심) */
     update(t, dt, camera, focus) {
       dome.position.copy(camera.position);
+      const U = domeMat.uniforms; U.uSunA.value = DAY.sun; U.uMoonA.value = DAY.moon; U.uStars.value = DAY.stars; U.uTime.value = t;
       for (const c of clouds) {
         c.x += 1.2 * dt; /* 바람 */
         c.m.position.set(camera.position.x + wrap(c.x - camera.position.x), c.y, camera.position.z + wrap(c.z - camera.position.z));

@@ -3,7 +3,8 @@
    ② 물 위에 남는 하얀 V자 자국(웨이크) — 지나간 자리(월드 좌표)를 띠로 이어 물 높이에 붙이고 시간이 지나면 넓어지며 사라짐.
    입자 수·띠 점 수는 처음부터 상한(모바일 더 적게), 나갈 때 dispose. */
 import * as THREE from 'three';
-import { waterAt } from './ocean.js?v=11';
+import { TINT } from './daytime.js?v=12';
+import { waterAt } from './ocean.js?v=12';
 
 export function createWake(scene, { mobile }) {
   /* ===== ① 물보라 ===== */
@@ -15,7 +16,7 @@ export function createWake(scene, { mobile }) {
   pg.setAttribute('aR', new THREE.BufferAttribute(ratio, 1).setUsage(THREE.DynamicDrawUsage));
   pg.setAttribute('aS', new THREE.BufferAttribute(size, 1).setUsage(THREE.DynamicDrawUsage)); /* 내보낼 때마다 바뀜 — b6 은 needsUpdate 가 빠져 크기 0 으로 안 보이던 입자가 많았음 */
   const pm = new THREE.ShaderMaterial({
-    uniforms: { uScale: { value: 400 } },
+    uniforms: { uScale: { value: 400 }, uTint: TINT },
     transparent: true, depthWrite: false,
     vertexShader: /* glsl */`
       attribute float aR; attribute float aS; uniform float uScale; varying float vR;
@@ -24,10 +25,12 @@ export function createWake(scene, { mobile }) {
         gl_Position = projectionMatrix * mv; }`,
     /* 카툰 물방울: 흰 속 + 하늘색 테두리, 끝은 딱 끊고 늙을수록 옅어짐 */
     fragmentShader: /* glsl */`
+      uniform vec3 uTint;
       varying float vR;
       void main(){ vec2 q = gl_PointCoord * 2.0 - 1.0; float d = dot(q, q); if (d > 1.0) discard;
         vec3 c = mix(vec3(1.0), vec3(0.72, 0.9, 1.0), smoothstep(0.45, 0.8, d) * 0.8 + vR * 0.3);
         gl_FragColor = vec4(c, (1.0 - smoothstep(0.85, 1.0, d)) * pow(1.0 - vR, 1.3) * 0.95);
+        gl_FragColor.rgb *= uTint; /* b12 시간대 빛 */
         #include <colorspace_fragment>
       }`,
   });
@@ -53,7 +56,7 @@ export function createWake(scene, { mobile }) {
   fg.setAttribute('aS', new THREE.BufferAttribute(fsize, 1).setUsage(THREE.DynamicDrawUsage));
   fg.setAttribute('aD', new THREE.BufferAttribute(fseed, 1));
   const fm = new THREE.ShaderMaterial({
-    uniforms: { uScale: { value: 400 }, uFlat: { value: 0.4 } },
+    uniforms: { uScale: { value: 400 }, uFlat: { value: 0.4 }, uTint: TINT },
     transparent: true, depthWrite: false,
     vertexShader: /* glsl */`
       attribute float aR; attribute float aS; attribute float aD; uniform float uScale; varying float vR; varying float vD;
@@ -62,6 +65,7 @@ export function createWake(scene, { mobile }) {
         gl_Position = projectionMatrix * mv; }`,
     /* 물에 누운 납작한 덩이(카메라 높이만큼 세로로 눌러 그림). 가장자리는 울퉁불퉁, 하늘색 테두리, 늙을수록 가운데부터 구멍 */
     fragmentShader: /* glsl */`
+      uniform vec3 uTint;
       uniform float uFlat; varying float vR; varying float vD;
       void main(){ vec2 q = gl_PointCoord * 2.0 - 1.0; q.y /= uFlat; float d = length(q); if (d > 1.0) discard;
         float an = atan(q.y, q.x);
@@ -71,6 +75,7 @@ export function createWake(scene, { mobile }) {
         float rim = smoothstep(edge - 0.2, edge - 0.06, d) + (1.0 - smoothstep(hole, hole + 0.1, d)) * step(0.01, vR);
         vec3 c = mix(vec3(1.0), vec3(0.68, 0.88, 1.0), min(1.0, rim) * 0.85);
         gl_FragColor = vec4(c, (1.0 - vR * vR) * 0.95);
+        gl_FragColor.rgb *= uTint; /* b12 시간대 빛 */
         #include <colorspace_fragment>
       }`,
   });
@@ -95,7 +100,7 @@ export function createWake(scene, { mobile }) {
   for (let i = 0; i < M - 1; i++) { const a = i * 2, b = a + 1, c = a + 2, d = a + 3; idx.push(a, c, b, b, c, d); }
   wg.setIndex(idx);
   const wm = new THREE.ShaderMaterial({
-    uniforms: { uTime: { value: 0 } },
+    uniforms: { uTime: { value: 0 }, uTint: TINT },
     transparent: true, depthWrite: false, side: THREE.DoubleSide,
     polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2,
     vertexShader: /* glsl */`
@@ -103,6 +108,7 @@ export function createWake(scene, { mobile }) {
       void main(){ vW = aW; vP = (modelMatrix * vec4(position, 1.0)).xyz; gl_Position = projectionMatrix * viewMatrix * vec4(vP, 1.0); }`,
     /* 두 가장자리가 밝은 V자 물살 + 가운데 성긴 거품, 거품 무늬로 끊어 보이게 */
     fragmentShader: /* glsl */`
+      uniform vec3 uTint;
       uniform float uTime; varying vec2 vW; varying vec3 vP;
       float hash(vec2 p){ return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
       float vn(vec2 p){ vec2 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 * f);
@@ -122,6 +128,7 @@ export function createWake(scene, { mobile }) {
         a = max(a, lace * (1.0 - smoothstep(0.1, 1.0, ac)) * (1.0 - vW.y) * 0.85 * smoothstep(0.0, 0.06, vW.y + 0.02));
         if (a < 0.02) discard;
         gl_FragColor = vec4(mix(vec3(1.0), vec3(0.8, 0.94, 1.0), vW.y), a * 0.9);
+        gl_FragColor.rgb *= uTint; /* b12 시간대 빛 */
         #include <colorspace_fragment>
       }`,
   });

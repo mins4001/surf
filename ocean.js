@@ -21,8 +21,8 @@ export const SWELL = [
    b8 난이도(무한의 계단식): 부서짐 속도가 peel → peelMax 로 점점 다가가되 넘지 않는다 → 갈수록 어렵지만 잘 타면 이론상 끝없이 탈 수 있다.
    중간중간 변주(이벤트): 큰 파도 · 빨리 부서지는 구간 · 잔잔한 구간(쉬어 가기). 판마다 순서·간격이 다르다(씨앗 난수). */
 export const RIDE = {
-  H: 4.6,         /* 기본 높이 m — b9: 선수(1.7m)의 2.7배쯤, 앞면을 가로지르는 그림이 나오게 */
-  wf: 4.2,        /* 앞면 폭(작을수록 가파름) */
+  H: 3.6,         /* 기본 높이 m (b12: 대표님 「기존으로 파도 되돌려」 — b9~b11 의 4.6 에서 b8 값으로) */
+  wf: 3.6,        /* 앞면 폭(작을수록 가파름) */
   wb: 15,         /* 뒷면 폭 */
   speed: 6,       /* 밀려오는 속도 m/s */
   peel: 5.0,      /* 처음 부서짐이 옆으로 나가는 속도 m/s — 처음엔 여유 있게 */
@@ -34,13 +34,15 @@ export const RIDE = {
   peelBlend: 3,   /* 부서진 곳/안 부서진 곳 경계 폭 m */
   broken: 0.55,   /* 부서진 구간 높이 감소 비율 */
   x0: -30, z0: -40, /* 첫 판 파도가 생기는 자리 */
-  lip: 0.5,       /* 마루를 해변 쪽으로 밀어 앞면을 가파르게(말려 오는 느낌) — 기울기 < 1 이라 겹치지 않음 */
+  lip: 0.55,      /* 마루를 해변 쪽으로 밀어 앞면을 가파르게(말려 오는 느낌) — 기울기 < 1 이라 겹치지 않음 */
 };
-/* 변주 종류: 높이 배수 da·부서짐 dp 를 세기 k(갈수록 0.55 → 1)만큼 — 큰 파도는 미는 힘도 세서 속도를 내기 쉽다 */
+/* 변주 종류: 높이 배수 da·부서짐 dp 를 세기 k(갈수록 0.55 → 1)만큼 — 큰 파도는 미는 힘도 세서 속도를 내기 쉽다.
+   barrel(b12): 파도가 높아지며 마루가 선수 머리 위로 말려 터널이 됨(lip.js 가 rideState().barrel 만큼 그림) */
 export const EVENTS = {
-  big: { w: 0.4, da: 0.5, dp: 0.5, label: '큰 파도가 옵니다' },
-  fast: { w: 0.38, da: 0, dp: 1.25, label: '파도가 빠르게 부서집니다' },
-  calm: { w: 0.22, da: -0.18, dp: -1.0, label: '잔잔한 구간 — 숨 돌리기' },
+  big: { w: 0.32, da: 0.5, dp: 0.5, label: '큰 파도가 옵니다' },
+  fast: { w: 0.3, da: 0, dp: 1.25, label: '파도가 빠르게 부서집니다' },
+  barrel: { w: 0.2, da: 0.28, dp: 0.35, br: 1, label: '배럴! 말리는 파도 속을 지나갑니다' },
+  calm: { w: 0.18, da: -0.18, dp: -1.0, label: '잔잔한 구간 — 숨 돌리기' },
 };
 
 const sstep = (a, b, x) => { const u = Math.min(1, Math.max(0, (x - a) / (b - a))); return u * u * (3 - 2 * u); };
@@ -48,7 +50,7 @@ export const level = tr => 1 - Math.exp(-tr / RIDE.peelTau); /* 0 → 1 진행�
 
 /* 한 판: 시작 시각·자리·변주 목록. 부서짐 속도는 변주 때문에 식으로 적분이 안 돼서 0.05초 칸 표(xs = 나간 거리)를 필요한 만큼씩 늘려 쓴다 */
 const TAB = 0.05;
-export const RUN = { t0: 0, x0: RIDE.x0, z0: RIDE.z0, idx: 0, end: Infinity, ev: [], evEnd: 0, evI: 0, rng: 1, xs: [], ps: [], as: [] };
+export const RUN = { t0: 0, x0: RIDE.x0, z0: RIDE.z0, idx: 0, end: Infinity, ev: [], evEnd: 0, evI: 0, rng: 1, xs: [], ps: [], as: [], bs: [] };
 const rnd = () => (RUN.rng = (RUN.rng * 16807) % 2147483647) / 2147483647;
 function moreEvents(upto) {
   while (RUN.evEnd < upto) {
@@ -60,25 +62,25 @@ function moreEvents(upto) {
     RUN.ev.push({ s, d, type, k: 0.55 + 0.45 * level(s) }); RUN.evEnd = s + d;
   }
 }
-/* tr 초의 (부서짐 속도, 높이 배수). 표를 앞에서부터 차례로 채우므로 변주는 커서(evI)로 찾는다 */
+/* tr 초의 (부서짐 속도, 높이 배수, 배럴 세기). 표를 앞에서부터 차례로 채우므로 변주는 커서(evI)로 찾는다 */
 function shape(tr) {
-  let p = RIDE.peel + (RIDE.peelMax - RIDE.peel) * level(tr), a = 1 + 0.06 * Math.sin(tr * 0.23);
+  let p = RIDE.peel + (RIDE.peelMax - RIDE.peel) * level(tr), a = 1 + 0.06 * Math.sin(tr * 0.23), b = 0;
   while (RUN.evI < RUN.ev.length - 1 && RUN.ev[RUN.evI].s + RUN.ev[RUN.evI].d < tr) RUN.evI++;
   const e = RUN.ev[RUN.evI];
-  if (e) { const m = sstep(e.s, e.s + 1.8, tr) * (1 - sstep(e.s + e.d - 1.8, e.s + e.d, tr)) * e.k, E = EVENTS[e.type]; p += E.dp * m; a += E.da * m; }
-  return [p, a];
+  if (e) { const m0 = sstep(e.s, e.s + 1.8, tr) * (1 - sstep(e.s + e.d - 1.8, e.s + e.d, tr)), m = m0 * e.k, E = EVENTS[e.type]; p += E.dp * m; a += E.da * m; b = (E.br || 0) * m0; }
+  return [p, a, b];
 }
 function fill(tr) {
   const n = Math.ceil(tr / TAB) + 1;
   if (RUN.xs.length > n) return;
   moreEvents(n * TAB + 30);
   for (let i = RUN.xs.length; i <= n; i++) {
-    const [p, a] = shape(i * TAB); RUN.ps.push(p); RUN.as.push(a);
+    const [p, a, b] = shape(i * TAB); RUN.ps.push(p); RUN.as.push(a); RUN.bs.push(b);
     RUN.xs.push(i ? RUN.xs[i - 1] + (RUN.ps[i - 1] + p) * 0.5 * TAB : 0);
   }
 }
 export function startRun(t, x0 = RIDE.x0, z0 = RIDE.z0, seed) {
-  Object.assign(RUN, { t0: t, x0, z0, end: Infinity, ev: [], evEnd: 0, evI: 0, rng: seed || 1 + Math.floor(Math.random() * 2147483000), xs: [], ps: [], as: [] });
+  Object.assign(RUN, { t0: t, x0, z0, end: Infinity, ev: [], evEnd: 0, evI: 0, rng: seed || 1 + Math.floor(Math.random() * 2147483000), xs: [], ps: [], as: [], bs: [] });
   RUN.idx++;
 }
 startRun(0, RIDE.x0, RIDE.z0, 7);
@@ -103,7 +105,7 @@ export function rideState(t) {
   const lt = t - RUN.t0, tr = Math.max(0, lt);
   const env = sstep(0, 4, lt) * (t > RUN.end ? 1 - sstep(RUN.end + 0.4, RUN.end + RUN_FADE, t) : 1);
   fill(tr);
-  return { idx: RUN.idx, lt, A: RIDE.H * env * lerpTab(RUN.as, tr), zc: RUN.z0 + RIDE.speed * tr, xb: RUN.x0 + lerpTab(RUN.xs, tr), peel: lerpTab(RUN.ps, tr), active: env > 0.01 };
+  return { idx: RUN.idx, lt, A: RIDE.H * env * lerpTab(RUN.as, tr), zc: RUN.z0 + RIDE.speed * tr, xb: RUN.x0 + lerpTab(RUN.xs, tr), peel: lerpTab(RUN.ps, tr), barrel: lerpTab(RUN.bs, tr) * env, active: env > 0.01 };
 }
 
 /* 원래 자리 (x0,z0)의 변위와 법선 — 셰이더 main과 같은 식 */
@@ -249,7 +251,7 @@ void main(){
   base = mix(base, mix(uDeep, uMid, hb), face * 0.6);
   float ss = mix(smoothstep(0.42, 0.95, hr), smoothstep(0.6 - he, 0.6 + he, hr), uToon);
   base = mix(base, uSSS, ss * face * 0.75);
-  base = mix(base, mix(uSSS, vec3(1.0), 0.35), smoothstep(0.84 - he, 0.84 + he, hr) * face * 0.5 * uToon);
+  base = mix(base, mix(uSSS, uFoamCol, 0.35), smoothstep(0.84 - he, 0.84 + he, hr) * face * 0.5 * uToon);
   /* 하늘 비침: 비스듬히 볼수록 하늘이 많이 비침(프레넬) — 카툰에선 세 단 */
   vec3 Rf = reflect(-V, N);
   vec3 sky = mix(uSkyHor, uSkyTop, smoothstep(0.0, 0.55, Rf.y));
@@ -260,12 +262,12 @@ void main(){
   float wv = sin(dot(p, vec2(0.42, 0.91)) * 2.6 + vnoise(p * 0.55 + T * 0.12) * 7.0 - T * 1.3);
   float we = max(fwidth(wv), 0.02);
   float streak = smoothstep(0.9 - we, 0.9 + we, wv) * step(0.52, vnoise(p * 0.8 + vec2(T * 0.18, -T * 0.1))) * (1.0 - smoothstep(12.0, 50.0, dist));
-  col = mix(col, mix(uLight, vec3(1.0), 0.55), streak * 0.6 * uToon);
+  col = mix(col, mix(uLight, uFoamCol, 0.55), streak * 0.6 * uToon);
   /* 햇빛 반짝임: 해 쪽 반사는 딱 끊긴 흰 점, 가까운 물엔 잔물결 꼭대기에서 반짝이는 점 */
   float spec = pow(max(dot(Rf, uSun), 0.0), 90.0);
   float sp2 = vnoise(p * 4.5 + T * vec2(1.3, -0.9)) * vnoise(p * 2.2 - T * 0.7);
   float glint = max(step(0.5, spec), smoothstep(0.5, 0.56, sp2) * (1.0 - smoothstep(8.0, 40.0, dist)) * 0.8);
-  col = mix(col, vec3(1.0), glint * (1.0 - vFoam));
+  col = mix(col, uFoamCol, glint * (1.0 - vFoam)); /* b12: 흰색 대신 시간대 빛 색(밤엔 달빛) */
   /* 거품: 딱 끊긴 흰 무늬 + 바깥에 하늘색 테두리 한 줄(카툰) */
   float nz = vnoise(vW.xz * 0.55 + vec2(T * 0.3, T * 0.7)) * 0.6 + vnoise(vW.xz * 1.7) * 0.4;
   float th = 0.62 - vFoam * 0.55, on = step(0.08, vFoam);

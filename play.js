@@ -4,7 +4,7 @@
    파도 좌표로 계산한다: u = 부서지는 곳(xb)에서 옆(+x)으로 앞선 거리, v = 마루(zc)에서 해변 쪽(+z)으로 내려온 거리.
    이 좌표에서 파도 면은 거의 멈춰 있으므로 선수는 u·v·속도 s·진행 각 th(0 = 파도와 나란히, + = 해변 쪽으로 내려감)만 가진다.
    핵심 고리: 가만히 있으면 앞면 아래로 미끄러져 내려가 느려지고 → 부서지는 곳에 따라잡혀 넘어진다. 위로 올라가면 속도를 잃고, 내려가면 얻는다. */
-import { rideState, waterAt, RIDE, RUN, startRun, endRun, peelDist, RUN_FADE } from './ocean.js?v=11';
+import { rideState, waterAt, RIDE, RUN, startRun, endRun, peelDist, RUN_FADE } from './ocean.js?v=12';
 
 const G = 9.8;
 export const TUNE = {
@@ -12,10 +12,10 @@ export const TUNE = {
   turnMax: 0.8,    /* 최대 진행 각 rad */
   turnRate: 3.4,   /* 진행 각 바뀌는 빠르기 rad/s */
   cross: 0.6,      /* 앞면을 가로지르는 빠르기 비율(폰에서 너무 휙휙 지나가지 않게) */
-  drive: 5.95,     /* 숄더 앞면에서 파도가 미는 힘 m/s² (경사 1 기준) — b9 파도가 가팔라져 6.2 → 5.95(버티는 시간 b8 과 비슷) */
+  drive: 6.2,      /* 숄더 앞면에서 파도가 미는 힘 m/s² (경사 1 기준) */
   drag: 0.5,       /* 물 저항 1/s */
   up: 0.4,         /* 올라갈 때 잃는 비율(내려가며 얻는 것 대비) — 1보다 작아 오르내리기(카빙)가 이득 */
-  slide: 1.8,      /* 가만히 있어도 앞면 아래로 미끄러지는 빠르기 m/s (경사 1 기준) */
+  slide: 1.9,      /* 가만히 있어도 앞면 아래로 미끄러지는 빠르기 m/s (경사 1 기준) */
   pump: 1.4,       /* 펌핑 한 번 속도 m/s */
   jumpV: 4.4,      /* 마루 근처 점프 세기 m/s */
   hopV: 2.2,       /* 그 밖의 작은 점프 */
@@ -23,6 +23,9 @@ export const TUNE = {
   catchU: 0.6,     /* 부서지는 곳이 이만큼(m) 가까이 오면 거품에 먹힘 */
   overV: -0.9,     /* 마루 뒤로 이만큼 넘어가면 파도를 넘어감 */
   sMax: 15,
+  topV: 0.28,      /* b12 마루 구간: 마루에서 앞면 폭의 이 비율 안 — 여기 머물수록 립이 앞면 아래로 밀어내고 속도가 빠짐(오래 못 버팀) */
+  topPush: 2.6,    /* 마루 구간에 1초 머물 때 아래로 밀어내는 빠르기 m/s (머문 시간만큼 커짐) */
+  topDrag: 0.9,    /* 마루 구간에서 더 잃는 속도 1/s (머문 시간만큼 커짐) */
 };
 
 const clamp = (x, a, b) => Math.max(a, Math.min(b, x));
@@ -44,7 +47,7 @@ export function createPlay({ stage, bot, steerSign = 1, steerY = false, demo = f
   const S = {
     mode: 'wait',   /* wait 파도 기다림 · ride 타는 중 · fall 넘어짐(게임 오버) · over 파도를 놓침(게임 오버) */
     idx: -1, u: 0, v: 0, th: 0, dth: 0, s: 0, steer: 0, x: 0, z: 0, y: 0, vy: 0, air: false,
-    pumpT: 9, endT: 0, why: '', pocket: 0, slope: 0, rideT: 0, rides: 0, best: 0, jumps: 0, pumps: 0,
+    pumpT: 9, topT: 0, endT: 0, why: '', pocket: 0, slope: 0, rideT: 0, rides: 0, best: 0, jumps: 0, pumps: 0,
     bestT, newBest: false, peel: RIDE.peel, demo,
   };
   let again = false, started = false, pumpLog = [];
@@ -137,7 +140,7 @@ export function createPlay({ stage, bot, steerSign = 1, steerY = false, demo = f
       if (again) { again = false; startRun(t, S.x - peelDist(T.take) - 5, S.z - RIDE.speed * T.take - RIDE.wf * 0.45); }
       const r = rideState(t);
       S.peel = r.peel;
-      if (r.idx !== S.idx) { S.idx = r.idx; S.mode = 'wait'; S.air = false; S.th = 0; S.s = 0; S.rideT = 0; S.endT = 0; }
+      if (r.idx !== S.idx) { S.idx = r.idx; S.mode = 'wait'; S.air = false; S.th = 0; S.s = 0; S.rideT = 0; S.endT = 0; S.topT = 0; }
       if (bot || S.demo) botDrive(dt);
       S.pumpT += dt;
 
@@ -165,12 +168,15 @@ export function createPlay({ stage, bot, steerSign = 1, steerY = false, demo = f
       S.slope = sl; S.pocket = pocketOf(S.u);
 
       if (!S.air) {
-        let acc = T.drive * Math.max(0, sl) * S.pocket - T.drag * S.s;
+        /* 마루 구간: 머문 시간 topT(최대 2초)만큼 속도가 빠지고 앞면 아래로 밀려남 — 나가면 빠르게 풀림 */
+        const top = S.v < RIDE.wf * T.topV && S.v > T.overV * 0.5;
+        S.topT = top ? Math.min(2, S.topT + dt) : Math.max(0, S.topT - dt * 2);
+        let acc = T.drive * Math.max(0, sl) * S.pocket - T.drag * S.s - T.topDrag * S.topT * S.s;
         const g = G * sl * sn;
         acc += g > 0 ? g : g * T.up;
         S.s = clamp(S.s + acc * dt, 0, T.sMax);
         S.u += (S.s * cs - r.peel) * dt;
-        S.v += (S.s * sn * T.cross + T.slide * Math.max(0, sl)) * dt;
+        S.v += (S.s * sn * T.cross + T.slide * Math.max(0, sl) + T.topPush * S.topT * (S.topT > 0.25 ? 1 : 0)) * dt;
       } else {
         S.vy -= G * dt; S.y += S.vy * dt;
         S.u += (S.s * cs - r.peel) * dt;
