@@ -2,13 +2,13 @@
    바다 메시는 높이 지도라 위로 겹쳐 말리는 모양을 못 그리므로, 마루 줄(crestAt)을 따라 따로 휘어진 띠를 매 프레임 CPU 로 잇는다.
    립 세기 k: 부서지는 곳 바로 앞이 가장 크게 말리고(배럴), 앞으로 7m 가면 0(아직 안 말린 숄더), 부서진 뒤로는 무너지며 흰 거품이 된다. */
 import * as THREE from 'three';
-import { crestAt } from './ocean.js?v=10';
+import { crestAt } from './ocean.js?v=11';
 
 const sstep = (a, b, x) => { const u = Math.min(1, Math.max(0, (x - a) / (b - a))); return u * u * (3 - 2 * u); };
 
 export function createLip(scene, { mobile }) {
   /* ===== 립 띠: 열(옆 x) × 줄(말리는 각) ===== */
-  const NC = mobile ? 34 : 48, NR = 14, U0 = -7, U1 = 11;
+  const NC = mobile ? 56 : 76, NR = 16, U0 = -7; let U1 = 11; /* b11: 끝 열(U1)은 선수 앞 5m 까지 매 프레임 늘어남 */
   const pos = new Float32Array(NC * NR * 3), aF = new Float32Array(NC * NR), aB = new Float32Array(NC * NR);
   const idx = [];
   for (let i = 0; i < NC - 1; i++) for (let j = 0; j < NR - 1; j++) {
@@ -87,20 +87,29 @@ export function createLip(scene, { mobile }) {
     life[i] = lf; age[i] = 0; size[i] = sz;
   }
 
-  const c = {}, cols = new Float32Array(NC * 4); /* 열마다 마루 자리·말림 세기 — 물보라 내보낼 때 다시 씀 */
+  const c = {}, upC = new Float32Array(NC), cols = new Float32Array(NC * 4); /* 열마다 마루 자리·말림 세기 — 물보라 내보낼 때 다시 씀 */
   return {
     mesh,
-    update(dt, t, r, speed) {
+    update(dt, t, r, uR = 4, xR = 0, hR = -99, zR = 0) { /* uR: 선수가 부서지는 곳보다 앞선 거리 — 선수 머리 위까지 터널로 덮음 */
       mat.uniforms.uTime.value = t;
       const A = r.A, on = sstep(1.2, 2.6, A);
+      U1 = Math.max(8, uR + 6);
       for (let i = 0; i < NC; i++) {
         const u = U0 + (U1 - U0) * i / (NC - 1);
         crestAt(r.xb + u, t, r, c);
-        /* 말림: 부서지는 곳 바로 앞이 최대, 앞으로 갈수록 줄고, 뒤로는 무너짐 */
-        const k = on * (u >= 0 ? 1 - sstep(0, 7, u) : sstep(-6.5, 0, u)); /* 선수(보통 u 3~6)보다 뒤쪽에서 크게 말려 선수를 가리지 않게 */
+        /* 말림(b11 터널): 부서지는 곳부터 선수 바로 앞(uR+0.5)까지 끝까지 말려 선수 머리 위를 덮고, 그 앞 4.5m 에 걸쳐 풀림(터널 입구).
+           뒤로는 무너지며 흰 거품. 립은 위로 솟았다가(up) 선수 머리 위 ~0.5m 를 지나 해변 쪽 1.8m 앞 물에 떨어짐 */
+        const k = on * (u >= 0 ? 1 - sstep(uR + 0.5, uR + 5, u) : sstep(-6.5, 0, u));
         const br = 1 - sstep(-2, 0.6, u);
-        const fm = Math.PI * (0.25 + 0.62 * k), Rz = 0.42 * A * k, Ry = 0.62 * A * k, up = 0.14 * A * k;
-        cols[i * 4] = c.x; cols[i * 4 + 1] = c.y; cols[i * 4 + 2] = c.z; cols[i * 4 + 3] = k;
+        const fm = Math.PI * (0.22 + 0.4 * k), Rz = 0.7 * A * k, Ry = 0.78 * A * k;
+        let up = 0.32 * A * k;
+        /* 선수 둘레 열: 립이 머리(hR) 위 0.45m 를 지나도록 들어 올림(선수가 마루 가까이 올라가도 머리를 뚫지 않게) */
+        const wc = 1 - sstep(1.5, 3.5, Math.abs(c.x - xR)), dz = zR - c.z;
+        if (wc > 0 && Rz > 0.1 && dz > 0 && dz < Rz) {
+          const sp = dz / Rz, ph = Math.asin(sp), need = hR + 0.45 - (c.y + Ry * (Math.cos(ph) - 1) + up * sp);
+          if (need > 0) up += need / Math.max(0.3, sp) * wc;
+        }
+        cols[i * 4] = c.x; cols[i * 4 + 1] = c.y; cols[i * 4 + 2] = c.z; cols[i * 4 + 3] = k; upC[i] = up;
         for (let j = 0; j < NR; j++) {
           const f = j / (NR - 1), ph = fm * f, o = (i * NR + j) * 3;
           pos[o] = c.x - 0.25 * Math.sin(ph) * k;                    /* 끝이 조금 뒤(부서지는 쪽)로 처짐 */
@@ -115,16 +124,16 @@ export function createLip(scene, { mobile }) {
       acc += dt * (mobile ? 55 : 85) * on; acc2 += dt * (mobile ? 30 : 45) * on;
       while (acc >= 1) {
         acc -= 1;
-        const i = Math.floor(rnd(0, NC * (0.5 - U0) / (U1 - U0)));
+        const i = Math.floor(rnd(0, (NC - 1) * (0.5 - U0) / (U1 - U0)));
         const x = cols[i * 4], y = cols[i * 4 + 1], z = cols[i * 4 + 2];
         emit(x + rnd(-0.4, 0.4), y + rnd(-0.3, 0.6), z + rnd(-0.2, 1.4), rnd(-2.2, -0.4), rnd(1.6, 4.2) * (0.6 + 0.4 * A / 4.6), 6 + rnd(0.5, 2.5), rnd(1.0, 1.9), rnd(0.9, 2.1) * (A / 4.6));
       }
       while (acc2 >= 1) {
         acc2 -= 1;
-        const i = Math.floor(rnd(NC * (0 - U0) / (U1 - U0), NC * (3 - U0) / (U1 - U0)));
+        const i = Math.floor(rnd((NC - 1) * (0 - U0) / (U1 - U0), NC - 1)); /* 터널 전체의 립 끝에서 물 커튼이 떨어짐 */
         const k = cols[i * 4 + 3]; if (k < 0.3) continue;
-        const ph = Math.PI * (0.25 + 0.62 * k) * 0.85;
-        emit(cols[i * 4] + rnd(-0.3, 0.3), cols[i * 4 + 1] + 0.62 * A * k * (Math.cos(ph) - 1), cols[i * 4 + 2] + 0.42 * A * k * Math.sin(ph), rnd(-1.5, 0), rnd(-1, 1.5), 6 + rnd(0, 1.5), rnd(0.5, 0.9), rnd(0.25, 0.6));
+        const ph = Math.PI * (0.22 + 0.4 * k) * 0.92;
+        emit(cols[i * 4] + rnd(-0.3, 0.3), cols[i * 4 + 1] + 0.78 * A * k * (Math.cos(ph) - 1) + upC[i] * Math.sin(ph), cols[i * 4 + 2] + 0.7 * A * k * Math.sin(ph), rnd(-1.5, 0), rnd(-1, 1.5), 6 + rnd(0, 1.5), rnd(0.5, 0.9), rnd(0.25, 0.6));
       }
       for (let i = 0; i < N; i++) {
         if (age[i] > life[i]) { ratio[i] = 1; continue; }

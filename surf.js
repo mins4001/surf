@@ -1,15 +1,15 @@
 /* surf.js — 게임 루프·카메라(세로 화면)·화면 정보·성능 조절. 조작으로 끝없는 파도를 타고, 버틴 초가 점수(play.js).
    그리기 순서: 장면 → 카툰 바깥 윤곽선 → 집중선 */
 import * as THREE from 'three';
-import { createOcean, rideState, waterAt, RIDE, eventAt } from './ocean.js?v=10';
-import { createRider } from './rider.js?v=10';
-import { createPlay } from './play.js?v=10';
-import { createWake } from './fx.js?v=10';
-import { createSky } from './sky.js?v=10';
-import { createAudio } from './audio.js?v=10';
-import { createLip } from './lip.js?v=10';
+import { createOcean, rideState, waterAt, RIDE, eventAt } from './ocean.js?v=11';
+import { createRider } from './rider.js?v=11';
+import { createPlay } from './play.js?v=11';
+import { createWake } from './fx.js?v=11';
+import { createSky } from './sky.js?v=11';
+import { createAudio } from './audio.js?v=11';
+import { createLip } from './lip.js?v=11';
 
-export const SURF_BUILD = 10;
+export const SURF_BUILD = 11;
 
 const stage = document.getElementById('stage');
 const mobile = matchMedia('(pointer:coarse)').matches;
@@ -207,6 +207,9 @@ const BACK = QS.get('cam') === 'back', SIDE = QS.get('cam') === 'side';
 const yawOff = +(QS.get('yaw') || 0); /* ?yaw= : 시험용 카메라 각도 */
 const camPos = new THREE.Vector3(), camLook = new THREE.Vector3(), want = new THREE.Vector3(), wantL = new THREE.Vector3();
 let camInit = false, fov = SIDE ? 50 : 58, camLag = 0, tk = screen === 'title' ? 1 : 0;
+/* b11 가속 펀치: 가속하는 순간 카메라가 바로 못 따라가 선수가 렌즈 쪽으로 확 다가왔다가(화각도 순간 넓어짐) 스프링처럼 살짝 지나쳐 제자리로.
+   punch = 카메라가 선수 쪽으로 당겨진 비율(0 = 제자리). 펌핑은 순간 차기, 계속 가속하면 그만큼 당겨진 채 유지 */
+let punch = 0, punchV = 0, lastPumps = 0;
 const rp = new THREE.Vector3(), camRel = new THREE.Vector3(), lookRel = new THREE.Vector3();
 function placeCamera(dt) {
   const by = board.position.y, a = yawOff;
@@ -229,14 +232,20 @@ function placeCamera(dt) {
   rp.set(S.x, by, S.z); want.sub(rp); wantL.sub(rp);
   const lagT = S.mode === 'ride' && !BACK && !S.demo ? Math.max(0, Math.min(2.6, Math.max(0, accS) * 0.45 + Math.max(0, S.s - 7) * 0.3)) : 0;
   camLag += (lagT - camLag) * Math.min(1, dt * (lagT > camLag ? 2.2 : 0.7));
-  want.x -= camLag; if (SIDE) wantL.x -= camLag * 0.5;
+  if (SIDE) { want.x -= camLag; wantL.x -= camLag * 0.5; }
   if (!camInit) { camRel.copy(want); lookRel.copy(wantL); camInit = true; }
   camRel.lerp(want, 1 - Math.exp(-dt * (SIDE ? 3 : 4))); lookRel.lerp(wantL, 1 - Math.exp(-dt * 7));
-  camPos.copy(rp).add(camRel); camLook.copy(rp).add(lookRel);
+  const live = S.mode === 'ride' && !BACK && !SIDE && !S.demo;
+  if (S.pumps !== lastPumps) { if (live && S.pumps > lastPumps) punchV += 3.4; lastPumps = S.pumps; }
+  const pT = live ? Math.min(0.3, Math.max(0, accS - 1.2) * 0.07) : 0;
+  punchV += (-70 * (punch - pT) - 10 * punchV) * Math.min(dt, 0.033); /* 조금 덜 감쇠 → 한 번 살짝 지나쳤다 돌아옴 */
+  punch = Math.max(-0.12, Math.min(0.5, punch + punchV * Math.min(dt, 0.033)));
+  camPos.copy(rp).addScaledVector(camRel, 1 - punch); camLook.copy(rp).add(lookRel);
   camera.position.copy(camPos); camera.lookAt(camLook);
   const f = (SIDE ? 50 : 58) + Math.max(0, Math.min(8, (S.mode === 'ride' ? S.s : 0) - 6)) * (SIDE ? 0.9 : 1.2);
   fov += (f - fov) * Math.min(1, dt * 2);
-  if (Math.abs(camera.fov - fov) > 0.05) { camera.fov = fov; camera.updateProjectionMatrix(); }
+  const fv = fov + Math.max(0, punch) * 26; /* 다가오는 동안 화각을 넓혀 원근을 과장(렌즈로 빨려 듦) */
+  if (Math.abs(camera.fov - fv) > 0.05) { camera.fov = fv; camera.updateProjectionMatrix(); }
 }
 
 const dbg = QS.has('dbg') ? document.getElementById('dbg') : null; /* ?dbg : 시험용 상태 줄(자동 점검이 읽음) */
@@ -252,7 +261,7 @@ function frame() {
   placeBoard(t, r, dt);
   rider.tick(performance.now());
   wake.update(dt, t, r, S, board, latA, camera, _sz.y);
-  lip.update(dt, t, r); lip.setScale(_sz.y * 0.5 / Math.tan(camera.fov * Math.PI / 360));
+  lip.update(dt, t, r, S.mode === 'ride' ? Math.max(0, S.u) : 4, S.x, S.mode === 'ride' ? board.position.y + 1.7 : -99, S.z); lip.setScale(_sz.y * 0.5 / Math.tan(camera.fov * Math.PI / 360));
   audio.update(dt, t, S, r, latA, RIDE);
   ocean.update(t, r, S.x, S.z);
   placeCamera(dt);

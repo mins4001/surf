@@ -4,7 +4,7 @@
    파도 좌표로 계산한다: u = 부서지는 곳(xb)에서 옆(+x)으로 앞선 거리, v = 마루(zc)에서 해변 쪽(+z)으로 내려온 거리.
    이 좌표에서 파도 면은 거의 멈춰 있으므로 선수는 u·v·속도 s·진행 각 th(0 = 파도와 나란히, + = 해변 쪽으로 내려감)만 가진다.
    핵심 고리: 가만히 있으면 앞면 아래로 미끄러져 내려가 느려지고 → 부서지는 곳에 따라잡혀 넘어진다. 위로 올라가면 속도를 잃고, 내려가면 얻는다. */
-import { rideState, waterAt, RIDE, RUN, startRun, endRun, peelDist, RUN_FADE } from './ocean.js?v=10';
+import { rideState, waterAt, RIDE, RUN, startRun, endRun, peelDist, RUN_FADE } from './ocean.js?v=11';
 
 const G = 9.8;
 export const TUNE = {
@@ -34,6 +34,9 @@ export function faceSlope(v, A) {
 }
 /* 숄더 보너스: 부서지는 곳 가까이(8m 안)가 가장 세고 멀어질수록 약해짐 → 너무 앞서 나가면 다시 따라잡힘 */
 const pocketOf = u => u < 8 ? 1 : Math.max(0.35, 1 - (u - 8) / 20);
+/* 파도 좌표 v(바탕 자리) → 월드 z. 바다는 마루를 해변 쪽으로 lip·A·P³ 만큼 밀어 그리므로 선수 자리도 같이 밀어야 앞면 위에 선다.
+   b10 까지는 이게 빠져 선수가 실제로는 마루 꼭대기·뒤쪽에 그려졌다(「파도 위에서 달리는 느낌」의 원인) */
+const zOf = (zc, v, A) => { const wd = v >= 0 ? RIDE.wf : RIDE.wb, P = Math.exp(-(v / wd) * (v / wd)); return zc + v + RIDE.lip * A * P * P * P; };
 
 export function createPlay({ stage, bot, steerSign = 1, steerY = false, demo = false }) { /* steerY(b9 옆 카메라): 선수가 화면 오른쪽으로 달리므로 위아래 끌기로 오르내림(아래로 끌면 해변 쪽으로 내려감) */ /* demo: 시작 화면 뒤에서 자동으로 타는 구경 모드(기록 안 남김) */ /* steerSign: 화면 오른쪽으로 끌 때 해변 쪽(+1)인지 마루 쪽(-1)인지 — 카메라 방향에 따라 */
   const T = TUNE;
@@ -140,8 +143,8 @@ export function createPlay({ stage, bot, steerSign = 1, steerY = false, demo = f
 
       if (S.mode === 'wait') {
         /* 파도가 take 초에 올 자리에 떠서 기다린다 → 그 시각이 되면 그 자리에서 바로 올라탐 */
-        S.x = RUN.x0 + peelDist(T.take) + 5; S.z = RUN.z0 + RIDE.speed * T.take + RIDE.wf * 0.45;
-        S.u = S.x - r.xb; S.v = S.z - r.zc;
+        S.x = RUN.x0 + peelDist(T.take) + 5; S.z = zOf(RUN.z0 + RIDE.speed * T.take, RIDE.wf * 0.45, r.A);
+        S.u = S.x - r.xb; S.v = RUN.z0 + RIDE.speed * T.take + RIDE.wf * 0.45 - r.zc; /* 바탕 자리 v(밀림 빼고) — 올라탈 때 자리가 튀지 않게 */
         waterAt(S.x, S.z, t, r, w); S.wy = w.y;
         if (r.active && r.lt >= T.take) { S.mode = 'ride'; S.s = 7; S.th = 0.15; S.rideT = 0; S.rides++; S.newBest = false; S.why = ''; }
         return t;
@@ -173,7 +176,7 @@ export function createPlay({ stage, bot, steerSign = 1, steerY = false, demo = f
         S.u += (S.s * cs - r.peel) * dt;
         S.v += (S.s * sn * T.cross * 0.4 + T.lipPush) * dt;
       }
-      S.x = r.xb + S.u; S.z = r.zc + S.v;
+      S.x = r.xb + S.u; S.z = zOf(r.zc, S.v, r.A);
       waterAt(S.x, S.z, t, r, w); S.wy = w.y;
       if (S.air && S.vy < 0 && S.y <= w.y) {
         S.air = false;
