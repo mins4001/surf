@@ -1,16 +1,16 @@
 /* surf.js — 게임 루프·카메라(세로 화면)·화면 정보·성능 조절. 조작으로 끝없는 파도를 타고, 버틴 초가 점수(play.js).
    그리기 순서: 장면 → 카툰 바깥 윤곽선 → 집중선 */
 import * as THREE from 'three';
-import { createOcean, rideState, waterAt, RIDE, eventAt } from './ocean.js?v=12';
-import { createRider } from './rider.js?v=12';
-import { createPlay } from './play.js?v=12';
-import { createWake } from './fx.js?v=12';
-import { createSky } from './sky.js?v=12';
-import { createAudio } from './audio.js?v=12';
-import { createLip } from './lip.js?v=12';
-import { DAY, updateDay } from './daytime.js?v=12';
+import { createOcean, rideState, waterAt, RIDE, eventAt } from './ocean.js?v=13';
+import { createRider } from './rider.js?v=13';
+import { createPlay } from './play.js?v=13';
+import { createWake } from './fx.js?v=13';
+import { createSky } from './sky.js?v=13';
+import { createAudio } from './audio.js?v=13';
+import { createLip } from './lip.js?v=13';
+import { DAY, updateDay } from './daytime.js?v=13';
 
-export const SURF_BUILD = 12;
+export const SURF_BUILD = 13;
 
 const stage = document.getElementById('stage');
 const mobile = matchMedia('(pointer:coarse)').matches;

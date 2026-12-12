@@ -4,7 +4,7 @@
    파도 좌표로 계산한다: u = 부서지는 곳(xb)에서 옆(+x)으로 앞선 거리, v = 마루(zc)에서 해변 쪽(+z)으로 내려온 거리.
    이 좌표에서 파도 면은 거의 멈춰 있으므로 선수는 u·v·속도 s·진행 각 th(0 = 파도와 나란히, + = 해변 쪽으로 내려감)만 가진다.
    핵심 고리: 가만히 있으면 앞면 아래로 미끄러져 내려가 느려지고 → 부서지는 곳에 따라잡혀 넘어진다. 위로 올라가면 속도를 잃고, 내려가면 얻는다. */
-import { rideState, waterAt, RIDE, RUN, startRun, endRun, peelDist, RUN_FADE } from './ocean.js?v=12';
+import { rideState, waterAt, RIDE, RUN, startRun, endRun, peelDist, RUN_FADE } from './ocean.js?v=13';
 
 const G = 9.8;
 export const TUNE = {
@@ -114,8 +114,9 @@ export function createPlay({ stage, bot, steerSign = 1, steerY = false, demo = f
     botT += dt;
     if (S.mode !== 'ride') { if (S.endT > RUN_FADE + 0.5) again = true; return; }
     const goUp = bot === 'jump' && S.rideT > 4 && S.jumps === 0; /* 점프 시험: 마루 쪽으로 올라가 뜀 */
-    const wave = S.demo ? 0.25 * Math.sin(S.rideT * 0.9) : 0; /* 구경 모드: 앞면 가운데쯤에서 보기 좋게 오르내림 */
-    S.steer = clamp(((goUp ? 0.2 : (S.demo ? 0.7 : 0.5) + wave) * RIDE.wf - S.v) * (goUp ? 3 : 0.9), -1, 1);
+    /* 구경 모드(b13): 마루 바로 아래(0.32)와 앞면 아래(0.95) 사이를 크게 오르내리며 카빙 — 주기 3.4~4.6초로 조금씩 흔들어 기계적이지 않게 */
+    const wave = S.demo ? 0.635 + 0.315 * Math.sin(S.rideT * 1.6 + 0.6 * Math.sin(S.rideT * 0.37)) : 0;
+    S.steer = clamp(((goUp ? 0.2 : (S.demo ? wave : 0.5)) * RIDE.wf - S.v) * (goUp ? 3 : (S.demo ? 2.2 : 0.9)), -1, 1);
     if (S.s < 8.5 && botT > 0.6) { botT = 0; doPump(); }
     if (goUp && S.v < RIDE.wf * 0.4) doJump();
   }

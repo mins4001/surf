@@ -3,8 +3,8 @@
    ② 물 위에 남는 하얀 V자 자국(웨이크) — 지나간 자리(월드 좌표)를 띠로 이어 물 높이에 붙이고 시간이 지나면 넓어지며 사라짐.
    입자 수·띠 점 수는 처음부터 상한(모바일 더 적게), 나갈 때 dispose. */
 import * as THREE from 'three';
-import { TINT } from './daytime.js?v=12';
-import { waterAt } from './ocean.js?v=12';
+import { TINT } from './daytime.js?v=13';
+import { waterAt } from './ocean.js?v=13';
 
 export function createWake(scene, { mobile }) {
   /* ===== ① 물보라 ===== */
