@@ -1,15 +1,15 @@
 /* surf.js — 게임 루프·카메라(세로 화면)·화면 정보·성능 조절. 조작으로 끝없는 파도를 타고, 버틴 초가 점수(play.js).
    그리기 순서: 장면 → 카툰 바깥 윤곽선 → 집중선 */
 import * as THREE from 'three';
-import { createOcean, rideState, waterAt, RIDE, eventAt } from './ocean.js?v=16';
-import { createRider } from './rider.js?v=16';
-import { createPlay, TUNE } from './play.js?v=16';
-import { createWake } from './fx.js?v=16';
-import { createSky } from './sky.js?v=16';
-import { createAudio } from './audio.js?v=16';
-import { createLip } from './lip.js?v=16';
-import { DAY, updateDay, setDayFlow } from './daytime.js?v=16';
-import { createCloset } from './closet.js?v=16';
+import { createOcean, rideState, waterAt, RIDE, eventAt } from './ocean.js?v=17';
+import { createRider } from './rider.js?v=17';
+import { createPlay, TUNE } from './play.js?v=17';
+import { createWake } from './fx.js?v=17';
+import { createSky } from './sky.js?v=17';
+import { createAudio } from './audio.js?v=17';
+import { createLip } from './lip.js?v=17';
+import { DAY, updateDay, setDayFlow } from './daytime.js?v=17';
+import { createCloset } from './closet.js?v=17';
 
 export const SURF_BUILD = 15;
 
@@ -325,7 +325,7 @@ function placeCamera(dt) {
 }
 
 const dbg = QS.has('dbg') ? document.getElementById('dbg') : null;
-if (dbg) window.__surf = { rider, S, board, THREE, get prone() { return proneS; } }; /* 시험용: 자동 점검이 선수 자세를 숫자로 읽음 */ /* ?dbg : 시험용 상태 줄(자동 점검이 읽음) */
+if (dbg) window.__surf = { rider, S, board, THREE, camera, get prone() { return proneS; } }; /* 시험용: 자동 점검이 선수 자세를 숫자로 읽음 */ /* ?dbg : 시험용 상태 줄(자동 점검이 읽음) */
 
 const clock = new THREE.Clock();
 let t = +(QS.get('t') || 0); /* ?t=초 : 시험용 시작 시각 */

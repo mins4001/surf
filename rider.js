@@ -101,6 +101,20 @@ export const UNIS = [
   { id: 'white', name: '화이트', shirt: '#f4f4f6', sleeve: '#e6e6ec', trim: '#1b1b22', shorts: '#2c3040' },
 ];
 
+/* b17 보드 색: 판(body) + 가운데 줄(stripe). 첫 칸이 기본 */
+export const BOARDS = [
+  { id: 'yellow', name: '노랑', body: '#ffd23f', stripe: '#ff5a3d' },
+  { id: 'red', name: '빨강', body: '#e8333b', stripe: '#ffffff' },
+  { id: 'blue', name: '파랑', body: '#2f6fe0', stripe: '#ffd23f' },
+  { id: 'sky', name: '하늘', body: '#6fcfff', stripe: '#ffffff' },
+  { id: 'green', name: '초록', body: '#35b86a', stripe: '#f7f3e3' },
+  { id: 'orange', name: '주황', body: '#ff8a2a', stripe: '#1b1b22' },
+  { id: 'pink', name: '분홍', body: '#ff8fb8', stripe: '#ffffff' },
+  { id: 'purple', name: '보라', body: '#7a4ad8', stripe: '#ffd23f' },
+  { id: 'white', name: '화이트', body: '#f4f4f6', stripe: '#2f6fe0' },
+  { id: 'black', name: '블랙', body: '#1d1d24', stripe: '#ff5a3d' },
+];
+
 /* 서핑보드: 뾰족한 노즈·둥근 테일 평면도를 두께만큼 밀어낸 판 + 잉크 껍데기 */
 function makeBoard(disposables) {
   const Lh = 1.0, W = 0.27, s = new THREE.Shape();
@@ -119,6 +133,7 @@ function makeBoard(disposables) {
   const m = new THREE.Mesh(geo, body);
   const st = new THREE.Mesh(sgeo, stripe); st.position.set(-0.05, DECK + 0.002, 0);
   g.add(m, st);
+  g.userData.mats = { body, stripe };
   return g;
 }
 
@@ -147,6 +162,7 @@ export function createRider(scene) {
   scene.add(root);
 
   let PELH = 0.8;
+  let boardId = 'yellow';
   let uniId = 'black', baseMap = null, uniMap = null;
   let calibN = 0, FT = { L_: { sole: ANKLE, down: 0 }, R_: { sole: ANKLE, down: 0 } }, MX0 = 0, MZ0 = 0, bodyMesh = null, ready = false, B = {}, REST = {}, model = null, crouch0 = 0, ankleH = 0.08, LT = 0, LC = 0, HM = null, BASEC = null, parts = null, HGr = null;
 
@@ -446,10 +462,11 @@ export function createRider(scene) {
     root.updateMatrixWorld(true);
     const ph = t * 4.6; /* 한 팔 한 바퀴 ≈ 1.37초, 두 팔은 반 바퀴 어긋남 */
     const br = Math.sin(ph * 2) * 0.03; /* 팔 저을 때 몸이 살짝 들썩 */
-    aim(B.Spine01, B.Spine02, dirB(1, 0.14 + br, 0));
-    aim(B.Spine02, B.NeckTwist01, dirB(1, 0.32 + br, 0));
-    aim(B.NeckTwist01, B.Head, dirB(1, 0.75, 0));
-    gazeW(dirB(1, 0.18, 0.12 * Math.sin(t * 0.7)));
+    /* b17 가슴·턱을 더 들어 앞을 봄 — 카메라가 머리보다 약 18° 위라 얼굴이 수평이면 고개 숙인 듯 보였음 */
+    aim(B.Spine01, B.Spine02, dirB(1, 0.2 + br, 0));
+    aim(B.Spine02, B.NeckTwist01, dirB(1, 0.45 + br, 0));
+    aim(B.NeckTwist01, B.Head, dirB(1, 1.0, 0));
+    gazeW(dirB(1, 0.5 + 0.04 * Math.sin(t * 0.9), 0.12 * Math.sin(t * 0.7)));
     for (const [sd, zs, off] of [['L_', -1, 0], ['R_', 1, Math.PI]]) {
       const a = ph + off, c = Math.cos(a), sn = Math.sin(a);
       /* 위팔: 앞(c=1) → 아래 물속(sn=1) → 뒤 → 위(돌려 오기, 높이를 줄이고 바깥으로 벌림) */
@@ -481,6 +498,9 @@ export function createRider(scene) {
     get uni() { return uniId; },
     get hair() { return PSET.hairId; },
     setUni(id) { uniId = id; applyUni(); },
+    get board() { return boardId; },
+    setBoard(id) { const b = BOARDS.find(x => x.id === id) || BOARDS[0]; boardId = b.id; board.userData.mats.body.color.set(b.body); board.userData.mats.stripe.color.set(b.stripe); },
+    get boardGroup() { return board; },
     setHair(id) { PSET.hairId = id; if (parts) try { parts.set(PSET); } catch (e) { } },
     hairReady: id => hairReady(id),
     get hasHead() { return !!HGr; },
