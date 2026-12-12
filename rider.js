@@ -11,7 +11,8 @@ import { mkParts, mkRecolor, texStats, headFit, hemSplit, shoeLine } from './p3d
 const MODEL_URL = './assets/p3d/stick.glb?v=1';
 const HEIGHT = 1.5;        /* 발~머리 가운데 높이 m (원래 머리는 숨기고 구형 머리를 얹으므로 키는 약 1.7) */
 const DECK = 0.045;        /* 보드 윗면 높이 */
-const ANKLE = 0.08;        /* 발목 뼈 높이(발바닥에서) m */
+const ANKLE = 0.08;        /* 처음 바닥 맞춤용 발목 뼈 높이 어림 m — 실제 발 맞춤은 불러온 뒤 신발 정점으로 잰다(FT) */
+const DECKTOP = 0.037;     /* 보드 윗면 높이(보드 좌표) */
 
 /* 3단 툰 명암 — 출처: 맞드라이브 p3d-stick.js ramp. 바닷가 햇빛에서 카툰 명암이 읽히게 단계 차이를 키움(인게임 205·232 → 172·218) */
 const ramp = (() => { const d = new Uint8Array([172, 172, 172, 255, 218, 218, 218, 255, 255, 255, 255, 255]); const t = new THREE.DataTexture(d, 3, 1, THREE.RGBAFormat); t.minFilter = t.magFilter = THREE.NearestFilter; t.needsUpdate = true; return t; })();
@@ -132,7 +133,7 @@ export function createRider(scene) {
   root.add(body);
   scene.add(root);
 
-  let MX0 = 0, MZ0 = 0, bodyMesh = null, ready = false, B = {}, REST = {}, model = null, crouch0 = 0, ankleH = 0.08, LT = 0, LC = 0, HM = null, BASEC = null, parts = null;
+  let calibN = 0, FT = { L_: { sole: ANKLE, down: 0 }, R_: { sole: ANKLE, down: 0 } }, MX0 = 0, MZ0 = 0, bodyMesh = null, ready = false, B = {}, REST = {}, model = null, crouch0 = 0, ankleH = 0.08, LT = 0, LC = 0, HM = null, BASEC = null, parts = null;
 
   new GLTFLoader().load(MODEL_URL, gl => {
     model = gl.scene;
@@ -192,6 +193,23 @@ export function createRider(scene) {
       wearUni(bodyMesh, U.url);
     }
     for (const n in B) REST[n] = B[n].quaternion.clone();
+    const LT0 = P('L_Calf').distanceTo(P('L_Thigh')) / body.getWorldScale(new THREE.Vector3()).y;
+    /* 발 맞춤 재기(쉬는 자세): 발목 뼈 → 신발 바닥 높이(sole), 발목→발끝 뼈가 바닥면에서 아래로 기운 각(down).
+       이걸 모르면 발끝을 수평으로 겨눌 때 앞꿈치가 들리고, 발목 높이 어림이 틀려 발이 보드에서 뜸 */
+    try {
+      /* 쉬는 자세는 오른발이 들려 있어서(6cm) 바인드 자세(양발 평평)에서 잰다: 뼈 바인드 자리 = boneInverses 의 역, 정점 = 위치 × bindMatrix */
+      const sk = bodyMesh.skeleton, bi = n => sk.bones.findIndex(b => b.name === n), bm = n => sk.boneInverses[bi(n)].clone().invert();
+      const bp = n => new THREE.Vector3().setFromMatrixPosition(bm(n)), br = n => new THREE.Quaternion().setFromRotationMatrix(new THREE.Matrix4().extractRotation(bm(n)));
+      const upB = bp('NeckTwist01').sub(bp('Pelvis')).normalize(), sc = LT0 / bp('L_Calf').distanceTo(bp('L_Thigh'));
+      const fp = { L_: bp('L_Foot'), R_: bp('R_Foot') }, lo = { L_: 1e9, R_: 1e9 }, ga = bodyMesh.geometry.attributes, v = new THREE.Vector3();
+      for (let i = 0; i < ga.position.count; i++) { if (ga.aPart.getX(i) !== 4) continue;
+        v.fromBufferAttribute(ga.position, i).applyMatrix4(bodyMesh.bindMatrix);
+        const sd = v.distanceToSquared(fp.L_) < v.distanceToSquared(fp.R_) ? 'L_' : 'R_'; lo[sd] = Math.min(lo[sd], v.dot(upB)); }
+      for (const sd of ['L_', 'R_']) { const d = bp(sd + 'ToeBase').sub(fp[sd]), dy = d.dot(upB), dh = d.addScaledVector(upB, -dy).length();
+        /* up: 바닥 위쪽이 발 뼈 안에서 어느 방향인지 — 발 롤 맞춤에 씀 */
+        FT[sd] = { sole: lo[sd] < 1e8 ? (fp[sd].dot(upB) - lo[sd]) * sc : ANKLE, down: Math.atan2(-dy, dh), up: upB.clone().applyQuaternion(br(sd + 'Foot').invert()) }; }
+      if (/[?&]sole/.test(location.search)) console.log('FT', JSON.stringify({ L: [FT.L_.sole, FT.L_.down], R: [FT.R_.sole, FT.R_.down] }));
+    } catch (e) { console.warn('foot fit', e); }
     ankleH = ANKLE;
     LT = P('L_Calf').distanceTo(P('L_Thigh'));
     LC = P('L_Foot').distanceTo(P('L_Calf'));
@@ -237,13 +255,43 @@ export function createRider(scene) {
   }
 
   const dir = (x, y, z) => new THREE.Vector3(x, y, z).applyQuaternion(body.getWorldQuaternion(_qw)).normalize();
+  /* 발 롤 맞춤: 발끝 축을 중심으로 발을 돌려 발바닥 위쪽이 보드 위와 나란하게(안 하면 발 모서리가 보드에 박히거나 뜸) */
+  const _fa = new THREE.Vector3(), _fu = new THREE.Vector3(), _fw = new THREE.Vector3(), _fq = new THREE.Quaternion();
+  function levelFoot(sd) {
+    const F = B[sd + 'Foot'], T = B[sd + 'ToeBase']; if (!F || !T || !FT[sd].up) return;
+    F.getWorldPosition(_a); T.getWorldPosition(_b); _fa.subVectors(_b, _a).normalize();
+    F.getWorldQuaternion(_qw); _fu.copy(FT[sd].up).applyQuaternion(_qw);
+    body.getWorldQuaternion(_fq); _fw.set(0, 1, 0).applyQuaternion(_fq);
+    _fu.addScaledVector(_fa, -_fu.dot(_fa)).normalize(); _fw.addScaledVector(_fa, -_fw.dot(_fa)).normalize();
+    _q.setFromUnitVectors(_fu, _fw); _qw.premultiply(_q);
+    F.parent.getWorldQuaternion(_qp); F.quaternion.copy(_qp.invert().multiply(_qw)); F.updateMatrixWorld(true);
+  }
+  /* 균형: 보드 좌표 방향이지만 「위」만 보드 위와 진짜 하늘 위를 k 만큼 섞는다 → 보드가 물결에 기울어도 상체는 하늘 쪽으로 버팀 */
+  const _ax = new THREE.Vector3(), _ay = new THREE.Vector3(), _az = new THREE.Vector3(), UPW = new THREE.Vector3(0, 1, 0);
+  const dirU = (x, y, z, k) => { body.getWorldQuaternion(_qw); _ax.set(1, 0, 0).applyQuaternion(_qw); _az.set(0, 0, 1).applyQuaternion(_qw); _ay.set(0, 1, 0).applyQuaternion(_qw).lerp(UPW, k).normalize();
+    return new THREE.Vector3().addScaledVector(_ax, x).addScaledVector(_ay, y).addScaledVector(_az, z).normalize(); };
+  /* 신발 바닥 재기(뼈대로 움직인 정점): 발 부위(aPart 4) 정점을 보드 좌표로 → 발마다 발끝 방향 세 칸의 가장 낮은 높이 − 보드 윗면 */
+  const _sv = new THREE.Vector3(), _si = new THREE.Matrix4();
+  function soleBins() {
+    if (!bodyMesh) return null;
+    const ga = bodyMesh.geometry.attributes, P2 = [[], []];
+    root.updateMatrixWorld(true); _si.copy(root.matrixWorld).invert();
+    for (let i = 0; i < ga.position.count; i += 2) { if (ga.aPart.getX(i) !== 4) continue;
+      bodyMesh.getVertexPosition(i, _sv); _sv.applyMatrix4(bodyMesh.matrixWorld).applyMatrix4(_si); P2[_sv.x > 0 ? 0 : 1].push(_sv.x, _sv.y, _sv.z); }
+    return P2.map(a => { if (!a.length) return [0, 0, 0]; let z0 = 1e9, z1 = -1e9; for (let i = 2; i < a.length; i += 3) { z0 = Math.min(z0, a[i]); z1 = Math.max(z1, a[i]); }
+      const lo = [1e9, 1e9, 1e9]; for (let i = 0; i < a.length; i += 3) { const k = Math.min(2, Math.floor((a[i + 2] - z0) / (z1 - z0 + 1e-6) * 3)); lo[k] = Math.min(lo[k], a[i + 1]); }
+      return lo.map(y => +(y - DECKTOP).toFixed(3)); });
+  }
+  const soleMin = () => { const b = soleBins(); return b && b.map(f => Math.min(...f)); };
+  /* 발끝 방향: 보드 위 수평 방향(hx, hz)에서 쉬는 자세의 발 기울기(down)만큼 아래로 */
+  const toe = (sd, hx, hz) => { const n = Math.hypot(hx, hz), d = FT[sd].down; return dir(hx / n * Math.cos(d), -Math.sin(d), hz / n * Math.cos(d)); };
   const fL = new THREE.Vector3(), fR = new THREE.Vector3();
   /* 꾸미기 값: 인게임처럼 매 프레임 set 을 부른다 — 헤어 모델이 늦게 오면(WAIT) 그때 기본 헤어로 다시 꾸며짐 */
   const PSET = { hairId: LOOK.hairId, hairCol: LOOK.hairCol, skin: LOOK.skin, headSkin: LOOK.skin, faceKey: 'std', drawFace: drawFace };
 
   /* 자연스러운 움직임: 입력값은 바로 쓰지 않고 스프링(임계 감쇠)으로 0.15~0.3초에 걸쳐 따라가게 한다 → 자세가 툭툭 바뀌지 않음
      [값, 속도, 빠르기 w] — w 가 클수록 빨리 따라감 */
-  const SP = { crouch: [0.5, 0, 10], lean: [0, 0, 7], turn: [0, 0, 6], pump: [0, 0, 16], air: [0, 0, 8], fall: [0, 0, 5] };
+  const SP = { crouch: [0.5, 0, 10], lean: [0, 0, 6], fore: [0, 0, 5], turn: [0, 0, 6], pump: [0, 0, 16], air: [0, 0, 8], fall: [0, 0, 5] };
   const spring = (k, x, dt) => { const s = SP[k], w = s[2]; s[1] += (w * w * (x - s[0]) - 2 * w * s[1]) * dt; s[0] += s[1] * dt; return s[0]; };
   /* 상체·팔은 앞 프레임 자세와 한 번 더 섞어 잔떨림(물 높이·너울)을 거른다 */
   const UPPER = ['Spine01', 'Spine02', 'NeckTwist01', 'L_Upperarm', 'L_Forearm', 'R_Upperarm', 'R_Forearm'], PREV = {};
@@ -254,33 +302,38 @@ export function createRider(scene) {
   return {
     root,
     get ready() { return ready; },
-    /* 자세. g = { crouch 0~1 무릎 굽힘, lean -1~1 무게중심(+ = 가슴 쪽), turn -1~1 도는 쪽(+ = 가슴 쪽으로 돎), pump 0~1, air bool, fall bool }
-       t 시간, dt 프레임 간격 */
+    /* 자세. g = { crouch 0~1 무릎 굽힘, lean -1~1 몸 전체가 도는 안쪽으로 기우는 정도(+ = 가슴 쪽, 옆 가속도에서 옴),
+       fore -1~1 앞발/뒷발 무게(+ = 앞발, 가속할 때), turn -1~1 도는 빠르기, pump 0~1, air bool, fall bool }  t 시간, dt 프레임 간격 */
     pose(g, t, dt) {
       if (!ready) return;
       dt = Math.min(dt || 1 / 60, 0.05);
-      const c = spring('crouch', g.crouch, dt), ln = spring('lean', g.lean, dt), tn = spring('turn', g.turn, dt);
+      const c = spring('crouch', g.crouch, dt), ln = spring('lean', g.lean, dt), tn = spring('turn', g.turn, dt), fo = spring('fore', g.fore || 0, dt);
       const pm = spring('pump', g.pump, dt), ai = spring('air', g.air ? 1 : 0, dt), fl = Math.max(0, Math.min(1, spring('fall', g.fall ? 1 : 0, dt)));
       for (const n in REST) B[n].quaternion.copy(REST[n]);
-      /* 엉덩이: 굽힐수록 내려가고, 무게중심 쪽(가슴/등)으로 옮기고, 도는 쪽 발에 조금 더 실음 → 다리 IK 가 무릎을 알아서 다르게 굽힘 */
+      /* 무게중심 = 엉덩이 자리. 굽힐수록 내려가고, 도는 안쪽으로 크게 옮겨(몸 전체가 기움), 가속하면 앞발 쪽으로.
+         발은 보드에 붙어 있으니 다리 IK 가 무릎을 저절로 다르게 굽힘(안쪽 무릎이 더 접힘) */
       model.position.y = crouch0 - (0.28 + 0.32 * c);
-      model.position.z = MZ0 + 0.09 * ln - 0.04 * fl;
-      model.position.x = MX0 + 0.05 * tn;
+      model.position.z = MZ0 + 0.24 * ln - 0.05 * fl;
+      model.position.x = MX0 + 0.08 * fo + 0.03 * tn;
       root.updateMatrixWorld(true);
+      /* 다리가 닿지 않을 만큼 엉덩이가 멀면 그만큼 낮춘다(발이 보드에서 뜨지 않게) */
+      fL.set(0.34, DECKTOP - DECK + FT.L_.sole - 0.01, -0.02); fR.set(-0.34, DECKTOP - DECK + FT.R_.sole - 0.01, -0.02);
+      let over = 0;
+      for (const [sd, f] of [['L_', fL], ['R_', fR]]) { B[sd + 'Thigh'].getWorldPosition(_h); _f.copy(f); body.localToWorld(_f); over = Math.max(over, _h.distanceTo(_f) - (LT + LC) * 0.97); }
+      if (over > 0) { model.position.y -= over / model.parent.getWorldScale(_t1).y; root.updateMatrixWorld(true); }
 
-      /* 상체: 숙임 + 무게중심 + 도는 쪽으로 어깨를 먼저 돌림(노즈 쪽 x) · 넘어지면 등 쪽으로 젖혀짐 */
+      /* 상체: 하늘 위를 6할 따라 균형(보드가 물결에 기울어도 버팀) + 숙임 + 안쪽 기울기의 나머지 + 앞뒤 무게 · 넘어지면 등 쪽으로 젖혀짐 */
       const n1 = wob(t, 1.1, 2.7) * 0.04;
-      const torso = dir(0.12 + 0.12 * tn, 1, 0.22 + 0.22 * c + 0.55 * ln + n1 - 0.9 * fl);
-      aim(B.Spine01, B.Spine02, torso);
-      aim(B.Spine02, B.NeckTwist01, dir(0.2 + 0.15 * tn, 1, 0.12 + 0.15 * c + 0.45 * ln - 0.6 * fl));
-      /* 머리: 가는 쪽(노즈)을 보며 몸이 기울어도 수평을 지키려 함 */
-      aim(B.NeckTwist01, B.Head, dir(0.3 + 0.2 * tn, 1, 0.05 - 0.25 * ln));
+      aim(B.Spine01, B.Spine02, dirU(0.1 + 0.14 * fo + 0.1 * tn, 1, 0.2 + 0.22 * c + 0.3 * ln + n1 - 0.9 * fl, 0.6));
+      aim(B.Spine02, B.NeckTwist01, dirU(0.18 + 0.1 * fo + 0.12 * tn, 1, 0.1 + 0.15 * c + 0.2 * ln - 0.6 * fl, 0.7));
+      /* 머리: 가는 쪽(노즈)을 보며 수평을 지킴 */
+      aim(B.NeckTwist01, B.Head, dirU(0.3 + 0.2 * tn, 1, 0.02 - 0.15 * ln, 0.85));
 
-      /* 팔: 앞팔은 노즈 쪽, 뒷팔은 테일 쪽으로 벌려 균형. 도는 쪽으로 앞팔이 먼저 감(리드), 펌핑 땐 팔이 내려갔다 올라옴,
-         공중에선 양팔을 위로 벌림, 넘어지면 허우적거림 */
-      const sw = wob(t, 1.7, 3.1) * 0.1, up = 0.55 * ai - 0.35 * pm;
-      const la = dir(1, -0.45 + sw + up, 0.3 + 0.55 * tn), lf = dir(1, -0.12 + sw + up * 0.8, 0.5 + 0.5 * tn);
-      const ra = dir(-1, -0.35 - sw + up, 0.2 - 0.35 * tn), rf = dir(-0.8, -0.5 - sw + up * 0.8, 0.4 - 0.3 * tn);
+      /* 팔: 앞팔은 노즈 쪽, 뒷팔은 테일 쪽으로 벌려 균형. 도는 쪽으로 앞팔이 먼저 감(리드), 크게 기울면 바깥 팔이 들려 균형,
+         펌핑 땐 팔이 내려갔다 올라옴, 공중에선 양팔을 위로 벌림, 넘어지면 허우적거림 */
+      const sw = wob(t, 1.7, 3.1) * 0.1, up = 0.55 * ai - 0.35 * pm, lift = 0.4 * Math.abs(ln);
+      const la = dirU(1, -0.45 + sw + up + lift * 0.5, 0.3 + 0.55 * tn + 0.3 * ln, 0.4), lf = dirU(1, -0.12 + sw + up * 0.8, 0.5 + 0.5 * tn + 0.3 * ln, 0.4);
+      const ra = dirU(-1, -0.35 - sw + up + lift, 0.2 - 0.35 * tn - 0.2 * ln, 0.4), rf = dirU(-0.8, -0.5 - sw + up * 0.8 + lift, 0.4 - 0.3 * tn, 0.4);
       if (fl > 0.01) {
         const f1 = Math.sin(t * 9) * 0.8, f2 = Math.cos(t * 7.3) * 0.8;
         mix3(la, dir(0.6 + f1 * 0.3, 1, -0.3 + f2), fl); mix3(lf, dir(0.5, 0.8 + f2 * 0.4, f1), fl);
@@ -293,12 +346,15 @@ export function createRider(scene) {
       for (const n of UPPER) { const b = B[n]; if (!b) continue; if (PREV[n]) b.quaternion.slerpQuaternions(PREV[n], b.quaternion, k); else PREV[n] = new THREE.Quaternion(); PREV[n].copy(b.quaternion); }
       root.updateMatrixWorld(true);
 
-      /* 다리: 발목 목표는 보드 위 앞뒤(공중에선 보드째 끌어올려 무릎이 더 접힘), 무릎은 가슴 쪽, 발끝은 가슴 쪽(앞발은 노즈로 조금) */
-      fL.set(0.34, ankleH, -0.02); fR.set(-0.34, ankleH, -0.02);
-      const pole = dir(0.08 * tn, 0, 1);
-      leg('L_', fL, pole, dir(0.35, 0, 1));
-      leg('R_', fR, pole, dir(-0.1, 0, 1));
+      /* 다리: 발은 보드 위에 붙임(신발 바닥 = 보드 윗면), 무릎은 가슴 쪽 + 기우는 쪽, 발끝은 쉬는 자세 기울기 그대로 가슴 쪽(앞발은 노즈로 조금) */
+      const pole = dir(0.08 * tn, 0, 1 + 0.3 * ln);
+      leg('L_', fL, pole, toe('L_', 0.35, 1)); levelFoot('L_');
+      leg('R_', fR, pole, toe('R_', -0.1, 1)); levelFoot('R_');
+      /* 발 높이 보정: 자동 리깅이라 발목 뼈와 신발 바닥 사이가 발마다 다름(오른발 ±5cm) → 처음 몇 번은 실제로 그려진 신발 바닥을 재서 맞춘다 */
+      if (calibN < 4) { calibN++; const g = soleMin(); if (g) { FT.L_.sole -= g[0] + 0.008; FT.R_.sole -= g[1] + 0.008; } /* 신발 바닥이 보드 윗면에 8mm 눌리게 */ }
     },
+    /* 시험용: 양발 신발 바닥이 보드 윗면에서 뜬 높이 m — 발마다 [뒤꿈치, 가운데, 앞꿈치] */
+    soleGap() { return soleBins(); },
     tick(now) { if (parts) try { parts.set(PSET); parts.tick(now); } catch (e) { } },
     dispose() {
       scene.remove(root);

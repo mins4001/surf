@@ -1,10 +1,13 @@
 /* surf.js — 게임 루프·카메라(세로 화면)·화면 정보·성능 조절. 4단계: 조작으로 파도를 탄다(play.js). */
 import * as THREE from 'three';
-import { createOcean, rideState, waterAt, RIDE } from './ocean.js?v=4';
-import { createRider } from './rider.js?v=5';
-import { createPlay } from './play.js?v=5';
+import { createOcean, rideState, waterAt, RIDE } from './ocean.js?v=5';
+import { createRider } from './rider.js?v=6';
+import { createPlay } from './play.js?v=6';
+import { createWake } from './fx.js?v=1';
+import { createSky } from './sky.js?v=1';
+import { createAudio } from './audio.js?v=1';
 
-export const SURF_BUILD = 5;
+export const SURF_BUILD = 6;
 
 const stage = document.getElementById('stage');
 const mobile = matchMedia('(pointer:coarse)').matches;
@@ -16,7 +19,7 @@ renderer.setPixelRatio(Math.min(devicePixelRatio, dprMax));
 stage.appendChild(renderer.domElement);
 
 const scene = new THREE.Scene();
-scene.background = new THREE.Color('#bfe9ff');
+scene.background = new THREE.Color('#d6effc'); /* 하늘 돔(sky.js)이 덮음 — 못 그릴 때 바탕 */
 const camera = new THREE.PerspectiveCamera(60, 9 / 16, 0.1, 600);
 
 const ocean = createOcean({ mobile });
@@ -29,6 +32,12 @@ const sun = new THREE.DirectionalLight('#ffffff', 1.4); sun.position.set(3.5, 8,
 
 const play = createPlay({ stage, bot: QS.has('bot') ? (QS.get('bot') || '1') : null, steerSign: QS.get('cam') === 'back' ? 1 : -1 }); /* ?bot : 시험용 자동 조종, ?bot=jump 점프까지 */
 const S = play.S;
+const wake = createWake(scene, { mobile });
+const sky = createSky(scene, { mobile });
+const audio = createAudio();
+/* 소리 켬/끔 단추(누름이 조작으로 번지지 않게 막음) */
+const sndEl = document.getElementById('snd');
+sndEl.addEventListener('pointerdown', e => { e.stopPropagation(); sndEl.textContent = audio.toggle() ? '소리 켬' : '소리 끔'; });
 
 /* 카툰 바깥 윤곽선 — 인게임 GPUOUT 방식(출처: 맞드라이브 p3d-stick.js outInit): 선수·보드만 임시 화면에 흰 실루엣으로 그리고,
    둘레 여러 방향의 실루엣을 겹쳐 찍은 바깥쪽만 먹색(#15141c)으로 칠해 화면에 얹는다. 얼굴·눈·입 안쪽엔 선이 생기지 않는다 */
@@ -105,7 +114,7 @@ function hud() {
 const wF = {}, wB = {}, wC = {}, wK = {};
 const vN = new THREE.Vector3(), vS = new THREE.Vector3(), vU = new THREE.Vector3(), vZ = new THREE.Vector3();
 const mB = new THREE.Matrix4(), qR = new THREE.Quaternion(), X1 = new THREE.Vector3(1, 0, 0);
-let carve = 0;
+let carve = 0, latA = 0, accS = 0, lastS = 0;
 function placeBoard(t, r, dt) {
   const L = 0.9, W = 0.3, hx = Math.cos(S.th), hz = Math.sin(S.th), sx = -hz, sz = hx; /* 노즈(hx,hz) · 가슴 쪽(sx,sz) */
   waterAt(S.x + hx * L, S.z + hz * L, t, r, wF); waterAt(S.x - hx * L, S.z - hz * L, t, r, wB);
@@ -117,17 +126,22 @@ function placeBoard(t, r, dt) {
   vZ.crossVectors(vN, vU).normalize(); vU.crossVectors(vZ, vN);
   mB.makeBasis(vN, vU, vZ);
   board.quaternion.setFromRotationMatrix(mB);
-  carve += ((S.mode === 'ride' ? S.dth * 0.22 : 0) - carve) * Math.min(1, dt * 8);
-  let roll = Math.max(-0.5, Math.min(0.5, carve)), sink = 0;
+  /* 옆 가속도(속도 × 도는 빠르기) → 기울 각 atan(a/g): 보드 레일이 안쪽으로 박히고 몸 전체가 같이 기움 */
+  const riding = S.mode === 'ride' && !S.air, kf = Math.min(1, dt * 6);
+  latA += ((riding ? S.s * S.dth : 0) - latA) * kf;
+  accS += ((riding && dt > 0 ? (S.s - lastS) / dt : 0) - accS) * Math.min(1, dt * 3); lastS = S.s;
+  const phi = Math.max(-0.55, Math.min(0.55, Math.atan(latA / 9.8)));
+  carve += (phi * 0.75 - carve) * Math.min(1, dt * 8);
+  let roll = carve, sink = 0;
   if (S.mode === 'fall') { const k = Math.min(1, S.endT / 0.55); roll = -2.5 * k * k; sink = 0.55 * Math.min(1, S.endT); } /* 넘어짐: 등 쪽으로 뒤집히며 거품에 잠김 */
   qR.setFromAxisAngle(X1, roll); board.quaternion.multiply(qR);
   board.position.set(S.x, (S.air ? Math.max(S.y + 0.06, yw) : yw) - sink, S.z);
   /* 선수 자세: 무릎(펌핑·점프 땐 깊게), 무게중심은 도는 쪽 + 물이 기운 쪽 반대 */
   const pumpK = S.pumpT < 0.3 ? Math.sin(S.pumpT / 0.3 * Math.PI) : 0;
-  const crouch = S.air ? 0.95 : (S.mode === 'fall' ? 0.8 : 0.38 + 0.1 * Math.sin(t * 1.3) + 0.06 * Math.sin(t * 3.1) + 0.12 * Math.min(1, S.s / 12) + 0.45 * pumpK);
-  const tilt = Math.atan2(wK.y - wC.y, 2 * W);
+  /* 세게 돌수록(바텀 턴) 눌려서 더 굽힘, 빠를수록 낮게, 펌핑·공중은 깊게 */
+  const crouch = S.air ? 0.95 : (S.mode === 'fall' ? 0.8 : 0.34 + 0.08 * Math.sin(t * 1.3) + 0.05 * Math.sin(t * 3.1) + 0.12 * Math.min(1, S.s / 12) + Math.min(0.35, Math.abs(latA) / 14) + 0.45 * pumpK);
   const turn = S.mode === 'ride' ? Math.max(-1, Math.min(1, S.dth / 2.4)) : 0;
-  rider.pose({ crouch: Math.min(1, crouch), lean: Math.max(-1, Math.min(1, tilt * 1.2 + turn * 0.5)), turn, pump: pumpK, air: S.air, fall: S.mode === 'fall' }, t, dt);
+  rider.pose({ crouch: Math.min(1, crouch), lean: phi / 0.55, fore: Math.max(-1, Math.min(1, accS / 4)), turn, pump: pumpK, air: S.air, fall: S.mode === 'fall' }, t, dt);
 }
 
 /* 카메라: 선수 앞쪽(필이 나가는 쪽)·해변 쪽 위에서 선수와 뒤따라오는 부서지는 곳을 함께 본다 → 쫓아오는 거품이 화면 위쪽에 보인다.
@@ -136,7 +150,8 @@ function placeBoard(t, r, dt) {
 const BACK = QS.get('cam') === 'back';
 const yawOff = +(QS.get('yaw') || 0); /* ?yaw= : 시험용 카메라 각도 */
 const camPos = new THREE.Vector3(), camLook = new THREE.Vector3(), want = new THREE.Vector3(), wantL = new THREE.Vector3();
-let camInit = false, fov = 60;
+let camInit = false, fov = 60, camLag = 0;
+const rp = new THREE.Vector3(), camRel = new THREE.Vector3(), lookRel = new THREE.Vector3();
 function placeCamera(dt) {
   const by = board.position.y, a = yawOff;
   if (BACK) { want.set(S.x - 6.2, by + 2.9, S.z + 2.6); wantL.set(S.x + 4, by + 0.7, S.z - 0.4); }
@@ -146,9 +161,16 @@ function placeCamera(dt) {
     wantL.set(S.x - 3.2, by + 0.9, S.z - 0.6);
   }
   if (QS.has('near')) { want.set(S.x + Math.sin(1.05 + a) * 4.6, by + 1.5, S.z + Math.cos(1.05 + a) * 4.6); wantL.set(S.x, by + 0.75, S.z); } /* ?near : 시험용 근접 카메라 */
-  if (!camInit) { camPos.copy(want); camLook.copy(wantL); camInit = true; }
-  const k = Math.min(1, dt * 3.5), kl = Math.min(1, dt * 6);
-  camPos.lerp(want, k); camLook.lerp(wantL, kl);
+  /* 따라가기는 선수 기준 상대 자리로 섞는다(파도가 통째로 움직여도 카메라가 밀리지 않게).
+     빨라질 때 늦게 따라옴: 가속하거나 빠르면 카메라가 진행 방향(+x, 카메라는 선수 앞)으로 덜 나아가 선수가 화면 쪽으로 다가오고,
+     속도가 줄면 천천히 제자리로 돌아온다 */
+  rp.set(S.x, by, S.z); want.sub(rp); wantL.sub(rp);
+  const lagT = S.mode === 'ride' && !BACK ? Math.max(0, Math.min(2.8, Math.max(0, accS) * 0.45 + Math.max(0, S.s - 7) * 0.32)) : 0;
+  camLag += (lagT - camLag) * Math.min(1, dt * (lagT > camLag ? 2.2 : 0.7));
+  want.x -= camLag; want.y -= camLag * 0.12;
+  if (!camInit) { camRel.copy(want); lookRel.copy(wantL); camInit = true; }
+  camRel.lerp(want, 1 - Math.exp(-dt * 4)); lookRel.lerp(wantL, 1 - Math.exp(-dt * 7));
+  camPos.copy(rp).add(camRel); camLook.copy(rp).add(lookRel);
   camera.position.copy(camPos); camera.lookAt(camLook);
   const f = 60 + Math.max(0, Math.min(8, (S.mode === 'ride' ? S.s : 0) - 6)) * 1.2;
   fov += (f - fov) * Math.min(1, dt * 2);
@@ -167,10 +189,14 @@ function frame() {
   const r = rideState(t);
   placeBoard(t, r, dt);
   rider.tick(performance.now());
+  wake.update(dt, t, r, S, board, latA, camera, _sz.y);
+  audio.update(dt, t, S, r, latA, RIDE);
   ocean.update(t, r, S.x, S.z);
   placeCamera(dt);
+  sky.update(t, dt, camera, board.position);
   hud();
-  if (dbg) dbg.textContent = JSON.stringify({ t: +t.toFixed(2), mode: S.mode, why: S.why, u: +S.u.toFixed(2), v: +S.v.toFixed(2), s: +S.s.toFixed(2), th: +S.th.toFixed(2), air: S.air, rideT: +S.rideT.toFixed(1), rides: S.rides, best: +S.best.toFixed(2), jumps: S.jumps, pumps: S.pumps });
+  if (dbg) dbg.textContent = JSON.stringify({ t: +t.toFixed(2), mode: S.mode, why: S.why, u: +S.u.toFixed(2), v: +S.v.toFixed(2), s: +S.s.toFixed(2), th: +S.th.toFixed(2), air: S.air, rideT: +S.rideT.toFixed(1), rides: S.rides, best: +S.best.toFixed(2), jumps: S.jumps, pumps: S.pumps, sole: QS.has('sole') ? rider.soleGap() : 0 });
+  if (QS.has('sole') && rider.ready) { const g = rider.soleGap(); console.log('SOLE', JSON.stringify(g), S.mode, S.air ? 'air' : '', S.th.toFixed(2), S.dth.toFixed(2), t.toFixed(2)); } /* ?sole : 시험용 발바닥 높이 */
   renderer.render(scene, camera);
   renderOutline();
   perf(dt);
@@ -183,7 +209,7 @@ document.getElementById('build').textContent = `b${SURF_BUILD}`;
 /* 페이지를 나갈 때 GPU 자원 정리(아이폰 튕김 예방) */
 addEventListener('pagehide', () => {
   cancelAnimationFrame(raf);
-  play.dispose(); ocean.dispose(); rider.dispose();
+  play.dispose(); ocean.dispose(); rider.dispose(); wake.dispose(); sky.dispose(); audio.dispose();
   silRT.dispose(); silMat.dispose(); outMat.dispose(); outQuad.geometry.dispose();
   renderer.dispose();
 });

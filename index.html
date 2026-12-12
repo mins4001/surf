@@ -20,6 +20,7 @@
   #spd { top: calc(12px + env(safe-area-inset-top)); left: 12px; background: #2b86d8; transition: background .15s; }
   #spd.hot { background: #ff8a3d; }
   #fps { top: calc(12px + env(safe-area-inset-top)); right: 12px; font-size: 14px; background: #1d4fa0; }
+  #snd { top: calc(58px + env(safe-area-inset-top)); right: 12px; font-size: 13px; padding: 4px 10px; background: #ff8a3d; pointer-events: auto; cursor: pointer; }
   #build { bottom: calc(12px + env(safe-area-inset-bottom)); right: 12px; font-size: 12px; padding: 3px 8px; background: #1d4fa0; }
   #msg { bottom: calc(14px + env(safe-area-inset-bottom)); left: 12px; right: 56px; width: fit-content; font-size: 15px; line-height: 1.35; background: #5fc8f0; }
   #dbg { position: absolute; left: 0; top: 60px; font: 11px monospace; color: #000; background: #fff8; pointer-events: none; }
@@ -35,10 +36,11 @@
 <div id="stage">
   <div class="chip" id="spd">서핑</div>
   <div class="chip" id="fps">— fps</div>
+  <div class="chip" id="snd">소리 켬</div>
   <div class="chip" id="msg"></div>
   <div id="dbg"></div>
   <div class="chip" id="build"></div>
 </div>
-<script type="module" src="./surf.js?v=5"></script>
+<script type="module" src="./surf.js?v=6"></script>
 </body>
 </html>
