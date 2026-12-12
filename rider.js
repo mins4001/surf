@@ -146,6 +146,7 @@ export function createRider(scene) {
   root.add(body);
   scene.add(root);
 
+  let PELH = 0.8;
   let uniId = 'black', baseMap = null, uniMap = null;
   let calibN = 0, FT = { L_: { sole: ANKLE, down: 0 }, R_: { sole: ANKLE, down: 0 } }, MX0 = 0, MZ0 = 0, bodyMesh = null, ready = false, B = {}, REST = {}, model = null, crouch0 = 0, ankleH = 0.08, LT = 0, LC = 0, HM = null, BASEC = null, parts = null, HGr = null;
 
@@ -164,6 +165,9 @@ export function createRider(scene) {
       }
     });
     body.add(model);
+    /* b15: 재는 동안 보드를 원점·수평에 둔다(월드 Y 로 높이를 재므로, 불러온 순간 보드가 파도 비탈에 기울어 있으면 엉덩이·발 자리가 틀어졌음) */
+    const rp0 = root.position.clone(), rq0 = root.quaternion.clone();
+    root.position.set(0, 0, 0); root.quaternion.identity(); body.quaternion.identity(); root.updateMatrixWorld(true);
     model.updateMatrixWorld(true);
 
     /* 모델 방향 재기: 위 = 골반→목, 왼쪽 = 오른 어깨→왼 어깨, 앞 = 왼쪽×위 (발끝 방향으로 부호 확인) */
@@ -228,6 +232,8 @@ export function createRider(scene) {
     LT = P('L_Calf').distanceTo(P('L_Thigh'));
     LC = P('L_Foot').distanceTo(P('L_Calf'));
     crouch0 = model.position.y; MX0 = model.position.x; MZ0 = model.position.z;
+    PELH = body.worldToLocal(P('Pelvis')).y - crouch0; /* b15 엎드릴 때 엉덩이 자리 맞춤용(발 기준 엉덩이 높이, 몸 안 좌표) */
+    root.position.copy(rp0); root.quaternion.copy(rq0); root.updateMatrixWorld(true);
     ready = true;
   }, undefined, e => console.warn('rider load', e));
 
@@ -354,6 +360,120 @@ export function createRider(scene) {
   const wob = (t, a, b) => Math.sin(t * a) * 0.6 + Math.sin(t * b + 1.3) * 0.4;
   const mix3 = (a, b, k) => a.lerp(b, k).normalize();
 
+  function standPose(g, t, dt) {
+    const c = spring('crouch', g.crouch, dt), ln = spring('lean', g.lean, dt), tn = spring('turn', g.turn, dt), fo = spring('fore', g.fore || 0, dt);
+    const pm = spring('pump', g.pump, dt), ai = spring('air', g.air ? 1 : 0, dt), fl = Math.max(0, Math.min(1, spring('fall', g.fall ? 1 : 0, dt)));
+    for (const n in REST) B[n].quaternion.copy(REST[n]);
+    /* 무게중심 = 엉덩이 자리. 굽힐수록 내려가고, 도는 안쪽으로 크게 옮겨(몸 전체가 기움), 가속하면 앞발 쪽으로.
+       발은 보드에 붙어 있으니 다리 IK 가 무릎을 저절로 다르게 굽힘(안쪽 무릎이 더 접힘) */
+    model.position.y = crouch0 - (0.28 + 0.32 * c);
+    model.position.z = MZ0 + 0.24 * ln - 0.05 * fl;
+    model.position.x = MX0 + 0.08 * fo + 0.03 * tn;
+    root.updateMatrixWorld(true);
+    /* 다리가 닿지 않을 만큼 엉덩이가 멀면 그만큼 낮춘다(발이 보드에서 뜨지 않게) */
+    fL.set(0.34, DECKTOP - DECK + FT.L_.sole - 0.01, -0.02); fR.set(-0.34, DECKTOP - DECK + FT.R_.sole - 0.01, -0.02);
+    let over = 0;
+    for (const [sd, f] of [['L_', fL], ['R_', fR]]) { B[sd + 'Thigh'].getWorldPosition(_h); _f.copy(f); body.localToWorld(_f); over = Math.max(over, _h.distanceTo(_f) - (LT + LC) * 0.97); }
+    if (over > 0) { model.position.y -= over / model.parent.getWorldScale(_t1).y; root.updateMatrixWorld(true); }
+
+    /* 상체: 하늘 위를 6할 따라 균형(보드가 물결에 기울어도 버팀) + 숙임 + 안쪽 기울기의 나머지 + 앞뒤 무게 · 넘어지면 등 쪽으로 젖혀짐 */
+    const lk = spring('look', g.look || 0, dt), fm = spring('foam', g.foam || 0, dt), spd = Math.min(1, (g.speed || 0) / 12);
+    const n1 = wob(t, 1.1, 2.7) * 0.04;
+    aim(B.Spine01, B.Spine02, dirU(0.1 + 0.14 * fo + 0.1 * tn, 1, 0.2 + 0.22 * c + 0.3 * ln + n1 - 0.9 * fl, 0.6));
+    aim(B.Spine02, B.NeckTwist01, dirU(0.18 + 0.1 * fo + 0.12 * tn, 1, 0.1 + 0.15 * c + 0.2 * ln - 0.6 * fl, 0.7));
+    /* 어깨가 도는 쪽으로 먼저 돈다(서핑 턴은 시선 → 어깨 → 보드 순서). 기본은 노즈 쪽으로 조금 열어 둠 */
+    twist(B.Spine02, B.NeckTwist01, (0.22 + 0.3 * tn + 0.1 * lk) * (1 - fl));
+    aim(B.NeckTwist01, B.Head, dirU(0.2 + 0.15 * tn, 1, 0.02 - 0.15 * ln, 0.85));
+
+    /* 시선: 기본은 노즈 쪽 앞(가는 곳). 위로 갈 땐 마루를 올려다보고, 내려갈 땐 앞쪽 아래를, 공중에선 착지할 물을 본다.
+       1~2.6초마다 살짝 다른 곳으로 옮기고, 거품이 가까우면 가끔 뒤(가슴 쪽)를 힐끗 본다 */
+    GZ.t -= dt;
+    if (GZ.t <= 0) {
+      GZ.t = 1 + rnd() * 1.6; GZ.ny = (rnd() - 0.5) * 0.4; GZ.np = (rnd() - 0.5) * 0.22;
+      GZ.glance = fm > 0.4 && rnd() < 0.45 ? 0.6 + rnd() * 0.3 : 0;
+    }
+    if (GZ.glance > 0) GZ.glance -= dt;
+    let yawT = 0.75 + 0.35 * tn - 0.25 * lk + GZ.ny, pitT = -0.12 - 0.22 * lk - 0.08 * c + GZ.np;
+    if (GZ.glance > 0) { yawT = -0.35; pitT = -0.05; }
+    yawT = yawT * (1 - ai) + 0.4 * ai; pitT = pitT * (1 - ai) - 0.5 * ai;
+    if (fl > 0.01) { yawT = yawT * (1 - fl) + Math.sin(t * 5.3) * 0.5 * fl; pitT = pitT * (1 - fl) + 0.5 * fl; }
+    gaze(sp2(GZ.yaw, yawT, dt), sp2(GZ.pitch, pitT, dt));
+
+    /* 팔: 앞팔(왼팔)은 노즈 쪽, 뒷팔(오른팔)은 테일 쪽으로 벌려 균형.
+       - 도는 쪽으로 앞팔이 먼저 감(리드), 뒷팔은 반대로 감아 몸을 비튼다
+       - 위로 갈 땐 앞손이 마루 쪽(등 뒤)으로, 내려갈 땐 해변 쪽으로 가리킴
+       - 세게 돌면 원심력처럼 팔이 바깥으로 쏠리고, 크게 기울면 바깥 팔이 들려 균형
+       - 빠르면 팔을 낮게 모음, 펌핑 땐 내렸다 휙 올림, 공중에선 양팔을 위로 벌림, 넘어지면 허우적
+       - 팔꿈치는 힘을 빼면 아래로 처지고 동작할 땐 펴짐. 손끝은 느린 두 흔들림으로 떠다님 */
+    const sw = wob(t, 1.7, 3.1) * 0.1, up = 0.55 * ai - 0.35 * pm, lift = 0.4 * Math.abs(ln), low = 0.18 * spd * (1 - ai);
+    const act = Math.min(1, Math.abs(tn) + Math.abs(ln) * 0.6 + pm), droop = 0.25 * (1 - act);
+    const hdL = wob(t + 3.7, 0.9, 2.3) * 0.08, hdR = wob(t + 1.3, 1.05, 2.1) * 0.08;
+    const la = dirU(1 - 0.15 * spd, -0.45 + sw + up + lift * 0.5 - low, 0.3 + 0.55 * tn + 0.3 * ln + 0.25 * lk + hdL, 0.4);
+    const lf = dirU(1, -0.12 + sw + up * 0.8 - droop - low, 0.5 + 0.5 * tn + 0.3 * ln + 0.3 * lk + hdL, 0.4);
+    const ra = dirU(-1 + 0.15 * spd, -0.35 - sw + up + lift - low, 0.2 - 0.35 * tn - 0.2 * ln + hdR, 0.4);
+    const rf = dirU(-0.8, -0.5 - sw + up * 0.8 + lift - droop * 0.6 - low, 0.4 - 0.3 * tn + hdR, 0.4);
+    if (fl > 0.01) {
+      const f1 = Math.sin(t * 9) * 0.8, f2 = Math.cos(t * 7.3) * 0.8;
+      mix3(la, dir(0.6 + f1 * 0.3, 1, -0.3 + f2), fl); mix3(lf, dir(0.5, 0.8 + f2 * 0.4, f1), fl);
+      mix3(ra, dir(-0.6 + f2 * 0.3, 1, -0.3 - f1), fl); mix3(rf, dir(-0.5, 0.8 - f1 * 0.4, f2), fl);
+    }
+    /* 위팔은 조금 무겁게(느리게), 아래팔은 더 가볍게 흔들려 채찍처럼 늦게 따라옴 */
+    aim(B.L_Upperarm, B.L_Forearm, armSp('la', la, dt, 9, 0.6)); aim(B.L_Forearm, B.L_Hand, armSp('lf', lf, dt, 11, 0.45));
+    aim(B.R_Upperarm, B.R_Forearm, armSp('ra', ra, dt, 9, 0.6)); aim(B.R_Forearm, B.R_Hand, armSp('rf', rf, dt, 11, 0.45));
+
+    const k = 1 - Math.exp(-dt * 16);
+    for (const n of UPPER) { const b = B[n]; if (!b) continue; if (PREV[n]) b.quaternion.slerpQuaternions(PREV[n], b.quaternion, k); else PREV[n] = new THREE.Quaternion(); PREV[n].copy(b.quaternion); }
+    root.updateMatrixWorld(true);
+
+    /* 다리: 발은 보드 위에 붙임(신발 바닥 = 보드 윗면), 무릎은 가슴 쪽 + 기우는 쪽, 발끝은 쉬는 자세 기울기 그대로 가슴 쪽(앞발은 노즈로 조금) */
+    const pole = dir(0.08 * tn, 0, 1 + 0.3 * ln);
+    leg('L_', fL, pole, toe('L_', 0.35, 1)); levelFoot('L_');
+    leg('R_', fR, pole, toe('R_', -0.1, 1)); levelFoot('R_');
+    /* 발 높이 보정: 자동 리깅이라 발목 뼈와 신발 바닥 사이가 발마다 다름(오른발 ±5cm) → 처음 몇 번은 실제로 그려진 신발 바닥을 재서 맞춘다 */
+    if (calibN < 4) { calibN++; const g = soleMin(); if (g) { FT.L_.sole -= g[0] + 0.008; FT.R_.sole -= g[1] + 0.008; } /* 신발 바닥이 보드 윗면에 8mm 눌리게 */ }
+  }
+
+  /* b15 엎드린 자세: 몸 전체를 돌려(머리 → 노즈 +x, 가슴 → 보드 -y) 보드 위에 눕히고, 고개를 들어 앞을 보며
+     두 팔은 번갈아 앞 → 물속으로 당김 → 뒤 → 물 위로 크게 돌려 앞으로(크롤 패들링), 다리는 테일 쪽으로 뻗고 발끝이 살짝 찰랑 */
+  const QPR = new THREE.Quaternion().setFromRotationMatrix(new THREE.Matrix4().makeBasis(new THREE.Vector3(0, 0, -1), new THREE.Vector3(1, 0, 0), new THREE.Vector3(0, -1, 0)));
+  const _q0 = new THREE.Quaternion(), QS_ = {}, _ms = new THREE.Vector3(), _rq = new THREE.Quaternion();
+  const dirB = (x, y, z) => { root.getWorldQuaternion(_rq); return new THREE.Vector3(x, y, z).applyQuaternion(_rq).normalize(); };
+  function pronePose(t, dt) {
+    for (const n in REST) B[n].quaternion.copy(REST[n]);
+    body.quaternion.copy(QPR);
+    /* 몸 안 좌표: +y(위) → 보드 +x, +z(가슴) → 보드 -y. 엉덩이가 보드 가운데 조금 뒤(-0.22), 몸통 두께 반만큼 띄움 */
+    model.position.set(MX0, -0.22 - PELH, MZ0 - 0.11);
+    root.updateMatrixWorld(true);
+    const ph = t * 4.6; /* 한 팔 한 바퀴 ≈ 1.37초, 두 팔은 반 바퀴 어긋남 */
+    const br = Math.sin(ph * 2) * 0.03; /* 팔 저을 때 몸이 살짝 들썩 */
+    aim(B.Spine01, B.Spine02, dirB(1, 0.14 + br, 0));
+    aim(B.Spine02, B.NeckTwist01, dirB(1, 0.32 + br, 0));
+    aim(B.NeckTwist01, B.Head, dirB(1, 0.75, 0));
+    gazeW(dirB(1, 0.18, 0.12 * Math.sin(t * 0.7)));
+    for (const [sd, zs, off] of [['L_', -1, 0], ['R_', 1, Math.PI]]) {
+      const a = ph + off, c = Math.cos(a), sn = Math.sin(a);
+      /* 위팔: 앞(c=1) → 아래 물속(sn=1) → 뒤 → 위(돌려 오기, 높이를 줄이고 바깥으로 벌림) */
+      const rec = Math.max(0, -sn); /* 물 위로 돌려 오는 몫 */
+      const ua = dirB(c, -sn * (sn > 0 ? 1 : 0.45), zs * (0.28 + 0.35 * rec));
+      /* 아래팔: 당길 땐 위팔과 거의 일직선, 돌려 올 땐 팔꿈치를 굽혀 손이 앞으로 먼저 */
+      const fa = dirB(c * (1 - rec) + 0.8 * rec, -sn * (sn > 0 ? 1.1 : 0.2) - 0.1 * rec, zs * (0.15 + 0.15 * rec));
+      aim(B[sd + 'Upperarm'], B[sd + 'Forearm'], ua); aim(B[sd + 'Forearm'], B[sd + 'Hand'], fa);
+      const kick = Math.sin(t * 3.1 + off) * 0.12;
+      aim(B[sd + 'Thigh'], B[sd + 'Calf'], dirB(-1, -0.03, zs * 0.08));
+      aim(B[sd + 'Calf'], B[sd + 'Foot'], dirB(-1, 0.1 + kick, zs * 0.05));
+      if (B[sd + 'ToeBase']) aim(B[sd + 'Foot'], B[sd + 'ToeBase'], dirB(-1, -0.25, 0));
+    }
+    root.updateMatrixWorld(true);
+  }
+  /* 시선을 월드 방향 그대로(gaze 는 보드 좌표 + 하늘 섞기라 몸을 눕히면 못 씀) */
+  function gazeW(v) {
+    if (!HGr || !B.Head) return;
+    HGr.getWorldQuaternion(_qw); _fz.set(0, 0, 1).applyQuaternion(_qw);
+    _q.setFromUnitVectors(_fz, v);
+    B.Head.getWorldQuaternion(_qw); _qw.premultiply(_q);
+    B.Head.parent.getWorldQuaternion(_qp); B.Head.quaternion.copy(_qp.invert().multiply(_qw)); B.Head.updateMatrixWorld(true);
+  }
+
   return {
     root,
     get ready() { return ready; },
@@ -370,79 +490,25 @@ export function createRider(scene) {
     /* 자세. g = { crouch 0~1 무릎 굽힘, lean -1~1 몸 전체가 도는 안쪽으로 기우는 정도(+ = 가슴 쪽, 옆 가속도에서 옴),
        fore -1~1 앞발/뒷발 무게(+ = 앞발, 가속할 때), turn -1~1 도는 빠르기, pump 0~1, air bool, fall bool,
        look -1~1 가는 쪽(+ 아래), foam 0~1 거품이 가까운 정도, speed m/s }  t 시간, dt 프레임 간격 */
+    /* b15 g.prone 0~1: 1 = 보드에 엎드려 패들링(파도 기다림), 0 = 서서 탐. 사이 값은 일어서는 중 —
+       서는 자세와 엎드린 자세를 둘 다 만들어 뼈마다 섞는다(엎드림 → 상체를 밀어 올리며 무릎을 당겨 섬) */
     pose(g, t, dt) {
       if (!ready) return;
       dt = Math.min(dt || 1 / 60, 0.05);
-      const c = spring('crouch', g.crouch, dt), ln = spring('lean', g.lean, dt), tn = spring('turn', g.turn, dt), fo = spring('fore', g.fore || 0, dt);
-      const pm = spring('pump', g.pump, dt), ai = spring('air', g.air ? 1 : 0, dt), fl = Math.max(0, Math.min(1, spring('fall', g.fall ? 1 : 0, dt)));
-      for (const n in REST) B[n].quaternion.copy(REST[n]);
-      /* 무게중심 = 엉덩이 자리. 굽힐수록 내려가고, 도는 안쪽으로 크게 옮겨(몸 전체가 기움), 가속하면 앞발 쪽으로.
-         발은 보드에 붙어 있으니 다리 IK 가 무릎을 저절로 다르게 굽힘(안쪽 무릎이 더 접힘) */
-      model.position.y = crouch0 - (0.28 + 0.32 * c);
-      model.position.z = MZ0 + 0.24 * ln - 0.05 * fl;
-      model.position.x = MX0 + 0.08 * fo + 0.03 * tn;
+      const pr = Math.max(0, Math.min(1, g.prone || 0));
+      body.quaternion.identity(); root.updateMatrixWorld(true);
+      standPose(g, t, dt);
+      if (pr < 0.001) return;
+      for (const n in B) (QS_[n] || (QS_[n] = new THREE.Quaternion())).copy(B[n].quaternion);
+      _ms.copy(model.position);
+      pronePose(t, dt);
+      if (pr > 0.999) return;
+      /* 섞기: 일어설 때는 먼저 상체·팔(엎드림 쪽 몫이 빨리 줄고), 다리는 조금 늦게 당겨짐 */
+      const e = pr * pr * (3 - 2 * pr), eL = Math.min(1, e * 1.25);
+      for (const n in B) { const leg = /Thigh|Calf|Foot|Toe/.test(n); B[n].quaternion.slerpQuaternions(QS_[n], B[n].quaternion, leg ? eL : e); }
+      model.position.lerpVectors(_ms, model.position, e);
+      body.quaternion.slerpQuaternions(_q0, QPR, e);
       root.updateMatrixWorld(true);
-      /* 다리가 닿지 않을 만큼 엉덩이가 멀면 그만큼 낮춘다(발이 보드에서 뜨지 않게) */
-      fL.set(0.34, DECKTOP - DECK + FT.L_.sole - 0.01, -0.02); fR.set(-0.34, DECKTOP - DECK + FT.R_.sole - 0.01, -0.02);
-      let over = 0;
-      for (const [sd, f] of [['L_', fL], ['R_', fR]]) { B[sd + 'Thigh'].getWorldPosition(_h); _f.copy(f); body.localToWorld(_f); over = Math.max(over, _h.distanceTo(_f) - (LT + LC) * 0.97); }
-      if (over > 0) { model.position.y -= over / model.parent.getWorldScale(_t1).y; root.updateMatrixWorld(true); }
-
-      /* 상체: 하늘 위를 6할 따라 균형(보드가 물결에 기울어도 버팀) + 숙임 + 안쪽 기울기의 나머지 + 앞뒤 무게 · 넘어지면 등 쪽으로 젖혀짐 */
-      const lk = spring('look', g.look || 0, dt), fm = spring('foam', g.foam || 0, dt), spd = Math.min(1, (g.speed || 0) / 12);
-      const n1 = wob(t, 1.1, 2.7) * 0.04;
-      aim(B.Spine01, B.Spine02, dirU(0.1 + 0.14 * fo + 0.1 * tn, 1, 0.2 + 0.22 * c + 0.3 * ln + n1 - 0.9 * fl, 0.6));
-      aim(B.Spine02, B.NeckTwist01, dirU(0.18 + 0.1 * fo + 0.12 * tn, 1, 0.1 + 0.15 * c + 0.2 * ln - 0.6 * fl, 0.7));
-      /* 어깨가 도는 쪽으로 먼저 돈다(서핑 턴은 시선 → 어깨 → 보드 순서). 기본은 노즈 쪽으로 조금 열어 둠 */
-      twist(B.Spine02, B.NeckTwist01, (0.22 + 0.3 * tn + 0.1 * lk) * (1 - fl));
-      aim(B.NeckTwist01, B.Head, dirU(0.2 + 0.15 * tn, 1, 0.02 - 0.15 * ln, 0.85));
-
-      /* 시선: 기본은 노즈 쪽 앞(가는 곳). 위로 갈 땐 마루를 올려다보고, 내려갈 땐 앞쪽 아래를, 공중에선 착지할 물을 본다.
-         1~2.6초마다 살짝 다른 곳으로 옮기고, 거품이 가까우면 가끔 뒤(가슴 쪽)를 힐끗 본다 */
-      GZ.t -= dt;
-      if (GZ.t <= 0) {
-        GZ.t = 1 + rnd() * 1.6; GZ.ny = (rnd() - 0.5) * 0.4; GZ.np = (rnd() - 0.5) * 0.22;
-        GZ.glance = fm > 0.4 && rnd() < 0.45 ? 0.6 + rnd() * 0.3 : 0;
-      }
-      if (GZ.glance > 0) GZ.glance -= dt;
-      let yawT = 0.75 + 0.35 * tn - 0.25 * lk + GZ.ny, pitT = -0.12 - 0.22 * lk - 0.08 * c + GZ.np;
-      if (GZ.glance > 0) { yawT = -0.35; pitT = -0.05; }
-      yawT = yawT * (1 - ai) + 0.4 * ai; pitT = pitT * (1 - ai) - 0.5 * ai;
-      if (fl > 0.01) { yawT = yawT * (1 - fl) + Math.sin(t * 5.3) * 0.5 * fl; pitT = pitT * (1 - fl) + 0.5 * fl; }
-      gaze(sp2(GZ.yaw, yawT, dt), sp2(GZ.pitch, pitT, dt));
-
-      /* 팔: 앞팔(왼팔)은 노즈 쪽, 뒷팔(오른팔)은 테일 쪽으로 벌려 균형.
-         - 도는 쪽으로 앞팔이 먼저 감(리드), 뒷팔은 반대로 감아 몸을 비튼다
-         - 위로 갈 땐 앞손이 마루 쪽(등 뒤)으로, 내려갈 땐 해변 쪽으로 가리킴
-         - 세게 돌면 원심력처럼 팔이 바깥으로 쏠리고, 크게 기울면 바깥 팔이 들려 균형
-         - 빠르면 팔을 낮게 모음, 펌핑 땐 내렸다 휙 올림, 공중에선 양팔을 위로 벌림, 넘어지면 허우적
-         - 팔꿈치는 힘을 빼면 아래로 처지고 동작할 땐 펴짐. 손끝은 느린 두 흔들림으로 떠다님 */
-      const sw = wob(t, 1.7, 3.1) * 0.1, up = 0.55 * ai - 0.35 * pm, lift = 0.4 * Math.abs(ln), low = 0.18 * spd * (1 - ai);
-      const act = Math.min(1, Math.abs(tn) + Math.abs(ln) * 0.6 + pm), droop = 0.25 * (1 - act);
-      const hdL = wob(t + 3.7, 0.9, 2.3) * 0.08, hdR = wob(t + 1.3, 1.05, 2.1) * 0.08;
-      const la = dirU(1 - 0.15 * spd, -0.45 + sw + up + lift * 0.5 - low, 0.3 + 0.55 * tn + 0.3 * ln + 0.25 * lk + hdL, 0.4);
-      const lf = dirU(1, -0.12 + sw + up * 0.8 - droop - low, 0.5 + 0.5 * tn + 0.3 * ln + 0.3 * lk + hdL, 0.4);
-      const ra = dirU(-1 + 0.15 * spd, -0.35 - sw + up + lift - low, 0.2 - 0.35 * tn - 0.2 * ln + hdR, 0.4);
-      const rf = dirU(-0.8, -0.5 - sw + up * 0.8 + lift - droop * 0.6 - low, 0.4 - 0.3 * tn + hdR, 0.4);
-      if (fl > 0.01) {
-        const f1 = Math.sin(t * 9) * 0.8, f2 = Math.cos(t * 7.3) * 0.8;
-        mix3(la, dir(0.6 + f1 * 0.3, 1, -0.3 + f2), fl); mix3(lf, dir(0.5, 0.8 + f2 * 0.4, f1), fl);
-        mix3(ra, dir(-0.6 + f2 * 0.3, 1, -0.3 - f1), fl); mix3(rf, dir(-0.5, 0.8 - f1 * 0.4, f2), fl);
-      }
-      /* 위팔은 조금 무겁게(느리게), 아래팔은 더 가볍게 흔들려 채찍처럼 늦게 따라옴 */
-      aim(B.L_Upperarm, B.L_Forearm, armSp('la', la, dt, 9, 0.6)); aim(B.L_Forearm, B.L_Hand, armSp('lf', lf, dt, 11, 0.45));
-      aim(B.R_Upperarm, B.R_Forearm, armSp('ra', ra, dt, 9, 0.6)); aim(B.R_Forearm, B.R_Hand, armSp('rf', rf, dt, 11, 0.45));
-
-      const k = 1 - Math.exp(-dt * 16);
-      for (const n of UPPER) { const b = B[n]; if (!b) continue; if (PREV[n]) b.quaternion.slerpQuaternions(PREV[n], b.quaternion, k); else PREV[n] = new THREE.Quaternion(); PREV[n].copy(b.quaternion); }
-      root.updateMatrixWorld(true);
-
-      /* 다리: 발은 보드 위에 붙임(신발 바닥 = 보드 윗면), 무릎은 가슴 쪽 + 기우는 쪽, 발끝은 쉬는 자세 기울기 그대로 가슴 쪽(앞발은 노즈로 조금) */
-      const pole = dir(0.08 * tn, 0, 1 + 0.3 * ln);
-      leg('L_', fL, pole, toe('L_', 0.35, 1)); levelFoot('L_');
-      leg('R_', fR, pole, toe('R_', -0.1, 1)); levelFoot('R_');
-      /* 발 높이 보정: 자동 리깅이라 발목 뼈와 신발 바닥 사이가 발마다 다름(오른발 ±5cm) → 처음 몇 번은 실제로 그려진 신발 바닥을 재서 맞춘다 */
-      if (calibN < 4) { calibN++; const g = soleMin(); if (g) { FT.L_.sole -= g[0] + 0.008; FT.R_.sole -= g[1] + 0.008; } /* 신발 바닥이 보드 윗면에 8mm 눌리게 */ }
     },
     /* 시험용: 양발 신발 바닥이 보드 윗면에서 뜬 높이 m — 발마다 [뒤꿈치, 가운데, 앞꿈치] */
     soleGap() { return soleBins(); },

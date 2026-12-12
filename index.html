@@ -76,6 +76,39 @@
   #over .ghost { margin-top: 6px; padding: 12px 18px; background: none; color: var(--sub); font-size: 14px; font-weight: 700; }
 
 
+
+  /* ===== b15 출발 타이밍 링: 선수 둘레 흰 반투명 원, 흰 점이 돌고 초록 구간 = 파도가 오는 순간 ===== */
+  #ring { position: absolute; left: 0; top: 0; width: 168px; height: 168px; margin: -84px 0 0 -84px; pointer-events: none; opacity: 0; transform: scale(.85); transition: opacity .3s, transform .3s; overflow: visible; }
+  #ring.on { opacity: 1; transform: scale(1); }
+  #ring .g { transform: rotate(-90deg); }
+  #ring circle { fill: none; }
+  #ring .base { stroke: rgba(255, 255, 255, .38); stroke-width: 5; }
+  #ring .trail { stroke: rgba(255, 255, 255, .7); stroke-width: 5; stroke-linecap: round; }
+  #ring .zone { stroke: rgba(70, 230, 120, .62); stroke-width: 13; }
+  #ring .dot { fill: #fff; filter: drop-shadow(0 0 6px rgba(255, 255, 255, .9)); }
+  #ring.good .zone { stroke: rgba(70, 230, 120, .95); stroke-width: 18; }
+  #ring.good .base { stroke: rgba(120, 255, 160, .6); }
+  #ring.bad .base, #ring.bad .trail { stroke: rgba(255, 110, 110, .6); }
+  #ringTip { position: absolute; left: 50%; top: 100%; transform: translate(-50%, 10px); white-space: nowrap; font-size: 12px; font-weight: 800; letter-spacing: .02em; text-shadow: 0 1px 6px rgba(4, 30, 70, .5); }
+  #startMsg { position: absolute; left: 50%; top: 31%; transform: translate(-50%, -50%) scale(.8); padding: 10px 22px; border-radius: 999px; font-size: 22px; font-weight: 900; font-style: italic; letter-spacing: .02em;
+    color: #fff; opacity: 0; pointer-events: none; transition: opacity .25s, transform .35s cubic-bezier(.2, .9, .3, 1.4); box-shadow: 0 10px 30px rgba(4, 30, 70, .25); }
+  #startMsg.on { opacity: 1; transform: translate(-50%, -50%) scale(1); }
+  #startMsg.good { background: linear-gradient(90deg, #22c36b, #4fe08f); }
+  #startMsg.bad { background: linear-gradient(90deg, #ff5a5f, #ff8a6a); }
+
+  /* ===== b15 가속 게이지: 왼쪽 세로. 오르내리면 차고, 두 번 톡(가속)에 한 칸 씀 ===== */
+  #gauge { position: absolute; left: calc(16px + env(safe-area-inset-left)); top: 50%; transform: translateY(-50%); display: flex; flex-direction: column; align-items: center; gap: 8px; pointer-events: none; transition: opacity .35s; }
+  #gauge.off { opacity: 0; }
+  #gauge .tube { position: relative; width: 14px; height: min(34dvh, 260px); border-radius: 999px; overflow: hidden;
+    background: rgba(6, 30, 60, .28); border: 1.5px solid rgba(255, 255, 255, .55); -webkit-backdrop-filter: blur(8px); backdrop-filter: blur(8px); box-shadow: 0 6px 18px rgba(4, 30, 70, .2); }
+  #gauge .fill { position: absolute; left: 0; right: 0; bottom: 0; height: 50%; border-radius: 999px; background: linear-gradient(to top, #2fd3ff, #bff3ff 70%, #fff); transition: height .18s ease-out; }
+  #gauge .tick { position: absolute; left: 0; right: 0; height: 1.5px; background: rgba(6, 30, 60, .35); }
+  #gauge svg { width: 18px; height: 18px; filter: drop-shadow(0 1px 4px rgba(4, 30, 70, .45)); }
+  #gauge.full .tube { box-shadow: 0 0 0 3px rgba(150, 240, 255, .35), 0 0 18px rgba(120, 230, 255, .7); }
+  #gauge.gain .fill { filter: brightness(1.25); }
+  #gauge.empty .tube { animation: gshake .35s; border-color: rgba(255, 120, 120, .9); }
+  @keyframes gshake { 25% { transform: translateX(-3px); } 75% { transform: translateX(3px); } }
+
   /* ===== b14 시작 화면 위 귀퉁이: 꾸미기(왼쪽) · 설정(오른쪽) — 유리 단추 ===== */
   .corner { position: absolute; top: calc(14px + env(safe-area-inset-top)); height: 44px; display: flex; align-items: center; gap: 7px; color: #fff;
     background: var(--glass); border: 1px solid var(--line); -webkit-backdrop-filter: blur(12px); backdrop-filter: blur(12px);
@@ -156,6 +189,14 @@
     <div id="event"></div>
   </div>
 
+  <svg id="ring" viewBox="-100 -100 200 200"><g class="g">
+    <circle class="base" r="80"/><circle class="zone" r="80" pathLength="360"/><circle class="trail" r="80" pathLength="360"/></g>
+    <circle class="dot" r="9"/></svg>
+  <div id="ringTip"></div>
+  <div id="startMsg"></div>
+  <div id="gauge" class="off"><div class="tube"><div class="fill"></div><div class="tick" style="bottom:25%"></div><div class="tick" style="bottom:50%"></div><div class="tick" style="bottom:75%"></div></div>
+    <svg viewBox="0 0 24 24" fill="#fff"><path d="M13.5 2 5 13.5h6L10 22l9-12h-6.2L13.5 2z"/></svg></div>
+
   <div id="title" class="screen">
     <button class="corner" id="closetBtn" aria-label="꾸미기"><svg viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M8.5 3.5 4 6l1.6 4.2 2.4-.9V20.5h8V9.3l2.4.9L20 6l-4.5-2.5c-.4 1.6-1.8 2.7-3.5 2.7S8.9 5.1 8.5 3.5z"/></svg>꾸미기</button>
     <button class="corner" id="setBtn" aria-label="설정"><svg viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/></svg></button>
@@ -211,6 +252,6 @@
   <div id="dbg"></div>
   <div id="build"></div>
 </div>
-<script type="module" src="./surf.js?v=14"></script>
+<script type="module" src="./surf.js?v=15"></script>
 </body>
 </html>

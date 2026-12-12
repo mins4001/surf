@@ -3,8 +3,8 @@
    ② 물 위에 남는 하얀 V자 자국(웨이크) — 지나간 자리(월드 좌표)를 띠로 이어 물 높이에 붙이고 시간이 지나면 넓어지며 사라짐.
    입자 수·띠 점 수는 처음부터 상한(모바일 더 적게), 나갈 때 dispose. */
 import * as THREE from 'three';
-import { TINT } from './daytime.js?v=14';
-import { waterAt } from './ocean.js?v=14';
+import { TINT } from './daytime.js?v=15';
+import { waterAt } from './ocean.js?v=15';
 
 export function createWake(scene, { mobile }) {
   /* ===== ① 물보라 ===== */
@@ -47,7 +47,7 @@ export function createWake(scene, { mobile }) {
   const rnd = (a, b) => a + Math.random() * (b - a);
 
   /* ===== ③ 물 위 거품 덩이 ===== */
-  const FN = mobile ? 220 : 360;
+  const FN = mobile ? 300 : 460; /* b15 가속 거품 몫만큼 늘림 */
   const fpos = new Float32Array(FN * 3), fvel = new Float32Array(FN * 2), flife = new Float32Array(FN), fage = new Float32Array(FN).fill(1e9);
   const fsize = new Float32Array(FN), fr = new Float32Array(FN).fill(1), fseed = new Float32Array(FN).map(() => Math.random());
   const fg = new THREE.BufferGeometry();
@@ -135,6 +135,7 @@ export function createWake(scene, { mobile }) {
   const wake = new THREE.Mesh(wg, wm);
   wake.frustumCulled = false; wake.renderOrder = 2;
   scene.add(wake);
+  let accS = 0, lastS = -1;
   let thead = 0, tcount = 0, lastX = 1e9, lastZ = 1e9, lastAir = false, lastMode = '';
   const w = {};
 
@@ -142,6 +143,8 @@ export function createWake(scene, { mobile }) {
     /* 매 프레임: S = 놀이 상태, board = 보드(위치·방향), latA = 옆 가속도, pxH = 그리는 화면 높이 px */
     update(dt, t, r, S, board, latA, camera, pxH) {
       const riding = S.mode === 'ride' && !S.air;
+      /* 앞뒤 가속도(속도 변화, 부드럽게) — 가속 거품에 씀 */
+      accS += ((riding && dt > 0 && lastS >= 0 ? (S.s - lastS) / dt : 0) - accS) * Math.min(1, dt * 4); lastS = riding ? S.s : -1;
       const hx = Math.cos(S.th), hz = Math.sin(S.th), sx = -hz, sz = hx; /* 노즈 · 가슴 쪽 */
       const bx = board.position.x, by = board.position.y, bz = board.position.z;
       /* 물보라 내기 — 빈도는 프레임 간격에 비례(fps 가 달라도 양이 같게) */
@@ -174,6 +177,15 @@ export function createWake(scene, { mobile }) {
         many(ka * dt * 45 * q, () => { const al = rnd(-0.8, 0.3);
           foam(bx + hx * al + sx * out * 0.35, bz + hz * al + sz * out * 0.35, sx * out * rnd(0.6, 1.6), sz * out * rnd(0.6, 1.6), rnd(1.2, 2.2), rnd(0.15, 0.32)); });
         if (sp > 4) many(dt * 9 * q, () => foam(bx + hx * 1.0 + sx * rnd(-0.15, 0.15), bz + hz * 1.0 + sz * rnd(-0.15, 0.15), sx * rnd(-0.5, 0.5), sz * rnd(-0.5, 0.5), rnd(0.6, 1.1), rnd(0.06, 0.12)));
+        /* b15 가속 거품: 속도가 붙는 만큼(펌핑·내리막) 보드 밑에서 흰 거품이 뭉텅뭉텅 밀려 나와 보드 둘레로 퍼진다.
+           보드 바로 밑·양 레일·꼬리 쪽에 큰 덩이를 깔고 천천히 바깥·뒤로 밀어 냄(덩이는 나이 들수록 커지다 가운데부터 터짐) */
+        const accN = Math.max(0, Math.min(1, (accS - 0.6) / 5)) + (S.pumpT < 0.25 ? 0.7 : 0);
+        if (accN > 0.02) many(accN * dt * 70 * q, () => { const al = rnd(-1.05, 0.55), o = rnd(-1, 1), side = o * rnd(0.05, 0.42);
+          foam(bx + hx * al + sx * side, bz + hz * al + sz * side,
+            sx * Math.sign(o) * rnd(0.3, 1.3) - hx * rnd(0.3, 1.4) * (0.5 + accN), sz * Math.sign(o) * rnd(0.3, 1.3) - hz * rnd(0.3, 1.4) * (0.5 + accN),
+            rnd(0.7, 1.5), rnd(0.22, 0.42) * (0.75 + 0.5 * Math.min(1, accN))); });
+        if (accN > 0.2) many(accN * dt * 30 * q, () => { const side = rnd(-0.3, 0.3);
+          emit(bx - hx * rnd(0.3, 1) + sx * side, by - 0.04, bz - hz * rnd(0.3, 1) + sz * side, sx * side * 3 - hx * rnd(0.5, 1.5), rnd(0.3, 0.9), sz * side * 3 - hz * rnd(0.5, 1.5), rnd(0.25, 0.45), rnd(0.08, 0.16)); });
         /* 펌핑: 보드가 물을 누르며 짧게 터짐 */
         if (S.pumpT < dt * 1.5) for (let k = 0; k < 14; k++) { const a = rnd(0, 6.283); emit(bx + Math.cos(a) * 0.4, by, bz + Math.sin(a) * 0.4, Math.cos(a) * rnd(0.8, 2), rnd(1, 2.2), Math.sin(a) * rnd(0.8, 2), rnd(0.3, 0.55), rnd(0.05, 0.12)); foam(bx + Math.cos(a) * 0.5, bz + Math.sin(a) * 0.5, Math.cos(a) * 0.7, Math.sin(a) * 0.7, rnd(0.8, 1.4), rnd(0.1, 0.2)); }
       }

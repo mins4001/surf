@@ -4,7 +4,7 @@
    (메인 화면은 이어서 전체를 다시 그리므로 깜빡임 없음) 헤어는 모델(glb)이 다 온 뒤에 찍는다.
    헤어 목록 = 맞드라이브 상점 헤어(이름 그대로, 선수 전용 pro* 제외), 모델은 assets/p3d/hair 사본 */
 import * as THREE from 'three';
-import { UNIS } from './rider.js?v=14';
+import { UNIS } from './rider.js?v=15';
 
 export const HAIRS = [
   ['hair:std', '기본 짧은 머리'], ['hair:crop', '크롭컷'], ['hair:twoblock', '투블럭'], ['hair:part', '가르마펌'], ['hair:regent', '리젠트'],

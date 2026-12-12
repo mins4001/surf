@@ -1,17 +1,17 @@
 /* surf.js — 게임 루프·카메라(세로 화면)·화면 정보·성능 조절. 조작으로 끝없는 파도를 타고, 버틴 초가 점수(play.js).
    그리기 순서: 장면 → 카툰 바깥 윤곽선 → 집중선 */
 import * as THREE from 'three';
-import { createOcean, rideState, waterAt, RIDE, eventAt } from './ocean.js?v=14';
-import { createRider } from './rider.js?v=14';
-import { createPlay } from './play.js?v=14';
-import { createWake } from './fx.js?v=14';
-import { createSky } from './sky.js?v=14';
-import { createAudio } from './audio.js?v=14';
-import { createLip } from './lip.js?v=14';
-import { DAY, updateDay, setDayFlow } from './daytime.js?v=14';
-import { createCloset } from './closet.js?v=14';
+import { createOcean, rideState, waterAt, RIDE, eventAt } from './ocean.js?v=15';
+import { createRider } from './rider.js?v=15';
+import { createPlay, TUNE } from './play.js?v=15';
+import { createWake } from './fx.js?v=15';
+import { createSky } from './sky.js?v=15';
+import { createAudio } from './audio.js?v=15';
+import { createLip } from './lip.js?v=15';
+import { DAY, updateDay, setDayFlow } from './daytime.js?v=15';
+import { createCloset } from './closet.js?v=15';
 
-export const SURF_BUILD = 14;
+export const SURF_BUILD = 15;
 
 const stage = document.getElementById('stage');
 const mobile = matchMedia('(pointer:coarse)').matches;
@@ -174,6 +174,36 @@ function swap(fn) {
 $('start').addEventListener('click', () => swap(() => { play.restart(false); screen = 'play'; }));
 retryEl.addEventListener('click', () => { if (play.canRestart) { play.restart(false); } });
 $('home').addEventListener('click', () => swap(() => { play.restart(true); screen = 'title'; }));
+/* b15 출발 타이밍 링: 선수 둘레(화면 좌표)에 흰 원. 흰 점이 위에서 시계 방향으로 돌고, 초록 구간(파도가 오는 take ± goodW)에서 누르면 좋은 출발 */
+const ringEl = $('ring'), ringTip = $('ringTip'), smEl = $('startMsg'), gEl = $('gauge'), gFill = gEl.querySelector('.fill');
+const rTrail = ringEl.querySelector('.trail'), rZone = ringEl.querySelector('.zone'), rDot = ringEl.querySelector('.dot');
+const SWEEP = 290; /* 링이 돌기 시작해 take 까지 도는 각도 */
+{ const w = TUNE.goodW / TUNE.ringT * SWEEP; rZone.setAttribute('stroke-dasharray', `${2 * w} ${360 - 2 * w}`); rZone.setAttribute('stroke-dashoffset', String(-(SWEEP - w))); }
+const _rp = new THREE.Vector3();
+function ringHud(title) {
+  const on = !title && S.mode === 'wait' && S.lt >= TUNE.take - TUNE.ringT && (S.touchT === null || S.lt - S.touchT < 0.35);
+  put('ring', null, on, v => ringEl.classList.toggle('on', v));
+  put('rgrade', null, on && S.touchT !== null ? S.start : '', v => { ringEl.classList.remove('good', 'bad'); if (v) ringEl.classList.add(v); });
+  put('rtip', ringTip, on && S.touchT === null ? '초록에서 터치!' : '');
+  if (on) {
+    _rp.copy(board.position); _rp.y += 0.25; _rp.project(camera);
+    const x = (_rp.x * 0.5 + 0.5) * stage.clientWidth, y = (-_rp.y * 0.5 + 0.5) * stage.clientHeight;
+    ringEl.style.left = x + 'px'; ringEl.style.top = y + 'px';
+    ringTip.style.left = x + 'px'; ringTip.style.top = (y + 84) + 'px'; ringTip.style.transform = 'translate(-50%, 6px)';
+    const a = Math.max(0, Math.min(359.9, ((S.touchT ?? S.lt) - (TUNE.take - TUNE.ringT)) / TUNE.ringT * SWEEP));
+    rTrail.setAttribute('stroke-dasharray', `${a} 360`);
+    const ra = (a - 90) * Math.PI / 180; rDot.setAttribute('cx', (80 * Math.cos(ra)).toFixed(1)); rDot.setAttribute('cy', (80 * Math.sin(ra)).toFixed(1));
+  }
+  /* 판정 문구: 누른 순간부터 출발 뒤 1.2초까지 */
+  const msg = !title && S.start && (S.mode === 'wait' || (S.mode === 'ride' && S.startT < 1.2)) ? S.start : '';
+  put('smsg', null, msg, v => { smEl.className = v ? 'on ' + v : (smEl.className.replace('on', '').trim()); if (v) smEl.textContent = v === 'good' ? 'GOOD START!' : 'BAD START'; });
+}
+/* b15 가속 게이지(왼쪽 세로) */
+function gaugeHud(title, over) {
+  put('gon', null, !title && !over && (S.mode === 'ride' || S.mode === 'wait'), v => gEl.classList.toggle('off', !v));
+  put('gv', null, Math.round(S.gauge * 100), v => { gFill.style.height = v + '%'; });
+  put('gst', null, (S.gauge > 0.995 ? ' full' : '') + (S.gGain < 0.3 ? ' gain' : '') + (S.gEmpty < 0.36 ? ' empty' : ''), v => { gEl.className = (gEl.classList.contains('off') ? 'off' : '') + v; });
+}
 function hud(r) {
   const title = screen !== 'play', over = !title && (S.mode === 'fall' || S.mode === 'over'); /* closet 도 시작 화면처럼(구경 모드) */
   put('title', null, screen === 'title', v => titleEl.classList.toggle('off', !v));
@@ -183,8 +213,10 @@ function hud(r) {
   put('bl', bestEl, S.bestT > 0 ? `BEST ${sec(Math.max(S.bestT, S.mode === 'ride' ? S.rideT : 0))}` : '');
   /* 변주 안내: 시작 2.5초 전부터 시작하고 2초 뒤까지 */
   const ev = !title && S.mode === 'ride' ? eventAt(r.lt, 2.5) : null;
-  const evV = ev && ev.in > -2 ? ev.type + '|' + ev.label : (!title && S.mode === 'wait' ? 'wait|파도가 옵니다' : '');
+  const evV = ev && ev.in > -2 ? ev.type + '|' + ev.label : (!title && S.mode === 'wait' && S.lt < TUNE.take - TUNE.ringT ? 'wait|패들링 중… 파도가 옵니다' : '');
   put('ev', null, evV, v => { if (v) { const [k, l] = v.split('|'); evEl.textContent = l; evEl.className = 'on ' + k; } else evEl.classList.remove('on'); });
+  ringHud(title);
+  gaugeHud(title, over);
   /* 게임 오버 판: 넘어지고 1초 뒤, 다시 하기는 파도가 다 잦아든 뒤 눌림 */
   const showOver = over && S.endT > 1;
   put('over', null, showOver, v => overEl.classList.toggle('off', !v));
@@ -200,9 +232,11 @@ function hud(r) {
 const wF = {}, wB = {}, wC = {}, wK = {};
 const vN = new THREE.Vector3(), vS = new THREE.Vector3(), vU = new THREE.Vector3(), vZ = new THREE.Vector3();
 const mB = new THREE.Matrix4(), qR = new THREE.Quaternion(), X1 = new THREE.Vector3(1, 0, 0);
-let carve = 0, latA = 0, accS = 0, lastS = 0;
+let carve = 0, latA = 0, accS = 0, lastS = 0, proneS = 1;
 function placeBoard(t, r, dt) {
-  const L = 0.9, W = 0.3, hx = Math.cos(S.th), hz = Math.sin(S.th), sx = -hz, sz = hx; /* 노즈(hx,hz) · 가슴 쪽(sx,sz) */
+  /* b15 엎드려 기다릴 땐 보드가 해변 쪽(카메라 쪽)을 보고, 일어서며 파도와 나란히 돈다(보이는 방향만 — 물리는 S.th 그대로) */
+  const pe = S.pop * S.pop * (3 - 2 * S.pop), hd = S.th + (S.mode === 'wait' || S.mode === 'ride' ? 1.15 * (1 - pe) : 0);
+  const L = 0.9, W = 0.3, hx = Math.cos(hd), hz = Math.sin(hd), sx = -hz, sz = hx; /* 노즈(hx,hz) · 가슴 쪽(sx,sz) */
   waterAt(S.x + hx * L, S.z + hz * L, t, r, wF); waterAt(S.x - hx * L, S.z - hz * L, t, r, wB);
   waterAt(S.x + sx * W, S.z + sz * W, t, r, wC); waterAt(S.x - sx * W, S.z - sz * W, t, r, wK);
   const yw = (wF.y + wB.y + wC.y + wK.y) / 4 + 0.06;
@@ -229,7 +263,12 @@ function placeBoard(t, r, dt) {
   const turn = S.mode === 'ride' ? Math.max(-1, Math.min(1, S.dth / 2.4)) : 0;
   /* 시선 재료: look = 가는 쪽(+ 아래·해변, - 위·마루), foam = 쫓아오는 거품이 가까운 정도 */
   const look = S.mode === 'ride' ? Math.max(-1, Math.min(1, S.th / 0.8)) : 0, foam = S.mode === 'ride' ? Math.max(0, Math.min(1, 1 - (S.u - 1) / 4)) : 0;
-  rider.pose({ crouch: Math.min(1, crouch), lean: phi / 0.55, fore: Math.max(-1, Math.min(1, accS / 4)), turn, pump: pumpK, air: S.air, fall: S.mode === 'fall', look, foam, speed: S.mode === 'ride' ? S.s : 0 }, t, dt);
+  /* 엎드림 몫: 일어설 땐 바로, 다시 엎드릴 땐(새 판) 천천히 */
+  const pt = S.mode === 'wait' || S.mode === 'ride' ? 1 - S.pop : 0;
+  proneS = pt < proneS ? pt : proneS + (pt - proneS) * Math.min(1, dt * 5);
+  /* 나쁜 출발: 일어서서 잠깐 좌우로 휘청 */
+  const stum = S.mode === 'ride' && S.start === 'bad' && S.startT < TUNE.stumble ? 1 - S.startT / TUNE.stumble : 0;
+  rider.pose({ prone: proneS, crouch: Math.min(1, crouch + 0.3 * stum), lean: phi / 0.55 + Math.sin(S.startT * 15) * 0.8 * stum, fore: Math.max(-1, Math.min(1, accS / 4)), turn, pump: pumpK, air: S.air, fall: S.mode === 'fall', look, foam, speed: S.mode === 'ride' ? S.s : 0 }, t, dt);
 }
 
 /* 카메라(b10, 대표님 「아까처럼 캐릭터가 카메라 쪽으로 오게, 화면 가운데」): 선수 앞쪽(필이 나가는 쪽)·해변 쪽 위에서 선수를 마주 본다 →
@@ -280,7 +319,8 @@ function placeCamera(dt) {
   if (Math.abs(camera.fov - fov) > 0.05) { camera.fov = fov; camera.updateProjectionMatrix(); }
 }
 
-const dbg = QS.has('dbg') ? document.getElementById('dbg') : null; /* ?dbg : 시험용 상태 줄(자동 점검이 읽음) */
+const dbg = QS.has('dbg') ? document.getElementById('dbg') : null;
+if (dbg) window.__surf = { rider, S, board, THREE, get prone() { return proneS; } }; /* 시험용: 자동 점검이 선수 자세를 숫자로 읽음 */ /* ?dbg : 시험용 상태 줄(자동 점검이 읽음) */
 
 const clock = new THREE.Clock();
 let t = +(QS.get('t') || 0); /* ?t=초 : 시험용 시작 시각 */
