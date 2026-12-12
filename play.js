@@ -4,7 +4,7 @@
    파도 좌표로 계산한다: u = 부서지는 곳(xb)에서 옆(+x)으로 앞선 거리, v = 마루(zc)에서 해변 쪽(+z)으로 내려온 거리.
    이 좌표에서 파도 면은 거의 멈춰 있으므로 선수는 u·v·속도 s·진행 각 th(0 = 파도와 나란히, + = 해변 쪽으로 내려감)만 가진다.
    핵심 고리: 가만히 있으면 앞면 아래로 미끄러져 내려가 느려지고 → 부서지는 곳에 따라잡혀 넘어진다. 위로 올라가면 속도를 잃고, 내려가면 얻는다. */
-import { rideState, waterAt, RIDE, RUN, startRun, endRun, peelDist, RUN_FADE } from './ocean.js?v=7';
+import { rideState, waterAt, RIDE, RUN, startRun, endRun, peelDist, RUN_FADE } from './ocean.js?v=8';
 
 const G = 9.8;
 export const TUNE = {
@@ -35,14 +35,14 @@ export function faceSlope(v, A) {
 /* 숄더 보너스: 부서지는 곳 가까이(8m 안)가 가장 세고 멀어질수록 약해짐 → 너무 앞서 나가면 다시 따라잡힘 */
 const pocketOf = u => u < 8 ? 1 : Math.max(0.35, 1 - (u - 8) / 20);
 
-export function createPlay({ stage, bot, steerSign = 1 }) { /* steerSign: 화면 오른쪽으로 끌 때 해변 쪽(+1)인지 마루 쪽(-1)인지 — 카메라 방향에 따라 */
+export function createPlay({ stage, bot, steerSign = 1, demo = false }) { /* demo: 시작 화면 뒤에서 자동으로 타는 구경 모드(기록 안 남김) */ /* steerSign: 화면 오른쪽으로 끌 때 해변 쪽(+1)인지 마루 쪽(-1)인지 — 카메라 방향에 따라 */
   const T = TUNE;
   let bestT = 0; try { bestT = +localStorage.getItem('surf.bestT') || 0; } catch (_) { }
   const S = {
     mode: 'wait',   /* wait 파도 기다림 · ride 타는 중 · fall 넘어짐(게임 오버) · over 파도를 놓침(게임 오버) */
     idx: -1, u: 0, v: 0, th: 0, dth: 0, s: 0, steer: 0, x: 0, z: 0, y: 0, vy: 0, air: false,
     pumpT: 9, endT: 0, why: '', pocket: 0, slope: 0, rideT: 0, rides: 0, best: 0, jumps: 0, pumps: 0,
-    bestT, newBest: false, peel: RIDE.peel,
+    bestT, newBest: false, peel: RIDE.peel, demo,
   };
   let again = false, started = false, pumpLog = [];
   const isOver = () => S.mode === 'fall' || S.mode === 'over';
@@ -64,17 +64,18 @@ export function createPlay({ stage, bot, steerSign = 1 }) { /* steerSign: 화면
     S.air = true; S.vy = big ? T.jumpV + 0.15 * S.s : T.hopV; S.y = S.wy; S.jumps++;
   };
   const tap = () => {
-    if (isOver()) { if (S.endT > RUN_FADE) again = true; return; } /* 파도가 다 잦아든 뒤 톡 = 다시 시작 */
+    if (isOver() || S.demo) return; /* 다시 하기는 게임 오버 판 단추로 */
     const tn = now();
     if (tn - lastTap < 0.32) { doPump(); lastTap = -9; } else lastTap = tn;
   };
   const W = () => stage.clientWidth || 360;
   stage.addEventListener('pointerdown', e => {
+    if (S.demo) return;
     ptr = { id: e.pointerId, x: e.clientX, y: e.clientY, t: now(), swiped: false, moved: 0 };
     try { stage.setPointerCapture(e.pointerId); } catch (_) { }
   });
   stage.addEventListener('pointermove', e => {
-    if (!ptr || e.pointerId !== ptr.id) return;
+    if (!ptr || e.pointerId !== ptr.id || S.demo) return;
     const dx = e.clientX - ptr.x, dy = e.clientY - ptr.y;
     ptr.moved = Math.max(ptr.moved, Math.hypot(dx, dy));
     if (!ptr.swiped && dy < -45 && -dy > Math.abs(dx) * 1.4 && now() - ptr.t < 0.3) { ptr.swiped = true; doJump(); }
@@ -89,9 +90,10 @@ export function createPlay({ stage, bot, steerSign = 1 }) { /* steerSign: 화면
   /* PC: ←→ 방향 · 스페이스 펌핑 · ↑ 점프 · 엔터 다음 파도 */
   const onKey = (e, d) => {
     if (e.code === 'ArrowLeft') keyL = d; else if (e.code === 'ArrowRight') keyR = d;
+    else if (S.demo) return;
     else if (d && e.code === 'Space') { e.preventDefault(); if (S.mode === 'ride') doPump(); else tap(); }
     else if (d && e.code === 'ArrowUp') doJump();
-    else if (d && e.code === 'Enter') tap();
+    else if (d && e.code === 'Enter') return;
     else return;
     if (!ptr) S.steer = steerSign * (keyR - keyL);
   };
@@ -104,7 +106,8 @@ export function createPlay({ stage, bot, steerSign = 1 }) { /* steerSign: 화면
     botT += dt;
     if (S.mode !== 'ride') { if (S.endT > RUN_FADE + 0.5) again = true; return; }
     const goUp = bot === 'jump' && S.rideT > 4 && S.jumps === 0; /* 점프 시험: 마루 쪽으로 올라가 뜀 */
-    S.steer = clamp(((goUp ? 0.2 : 0.5) * RIDE.wf - S.v) * (goUp ? 3 : 0.9), -1, 1);
+    const wave = S.demo ? 0.22 * Math.sin(S.rideT * 0.9) : 0; /* 구경 모드: 보기 좋게 오르내림 */
+    S.steer = clamp(((goUp ? 0.2 : 0.5 + wave) * RIDE.wf - S.v) * (goUp ? 3 : 0.9), -1, 1);
     if (S.s < 8.5 && botT > 0.6) { botT = 0; doPump(); }
     if (goUp && S.v < RIDE.wf * 0.4) doJump();
   }
@@ -112,7 +115,7 @@ export function createPlay({ stage, bot, steerSign = 1 }) { /* steerSign: 화면
   /* 게임 오버: 기록 저장, 파도는 잦아들기 시작 */
   function end(mode, why, t) {
     S.mode = mode; S.why = why; S.endT = 0; S.air = false; S.steer = 0;
-    S.newBest = S.rideT > S.bestT + 0.05;
+    S.newBest = !S.demo && S.rideT > S.bestT + 0.05;
     if (S.newBest) { S.bestT = S.rideT; try { localStorage.setItem('surf.bestT', S.rideT.toFixed(2)); } catch (_) { } }
     endRun(t);
   }
@@ -120,6 +123,9 @@ export function createPlay({ stage, bot, steerSign = 1 }) { /* steerSign: 화면
 
   return {
     S,
+    /* 새 판: 지금 선수 자리 뒤쪽에서 새 파도(다음 step 에서). dm = 구경 모드로 */
+    restart(dm = false) { S.demo = dm; S.rides = 0; S.best = 0; S.jumps = 0; S.pumps = 0; ptr = null; S.steer = 0; again = true; },
+    get canRestart() { return (S.mode === 'fall' || S.mode === 'over') && S.endT > RUN_FADE; },
     /* 한 프레임. 다시 시작하면 선수가 떠 있는 자리 뒤쪽에서 새 파도가 오게 한다(순간이동 없음) */
     step(dt, t) {
       if (!started) { started = true; startRun(t); }
@@ -127,7 +133,7 @@ export function createPlay({ stage, bot, steerSign = 1 }) { /* steerSign: 화면
       const r = rideState(t);
       S.peel = r.peel;
       if (r.idx !== S.idx) { S.idx = r.idx; S.mode = 'wait'; S.air = false; S.th = 0; S.s = 0; S.rideT = 0; S.endT = 0; }
-      if (bot) botDrive(dt);
+      if (bot || S.demo) botDrive(dt);
       S.pumpT += dt;
 
       if (S.mode === 'wait') {

@@ -17,52 +17,93 @@ export const SWELL = [
   return { dx: w.dir[0] / n, dz: w.dir[1] / n, k, s: w.s, a: w.s / k, c: Math.sqrt(9.8 / k) };
 });
 
-/* 타는 파도: +z(해변) 쪽으로 밀려오고, +x 쪽으로 부서져 나간다(필). 7단계부터 한 판 = 끝나지 않는 파도 하나(RUN). */
+/* 타는 파도: +z(해변) 쪽으로 밀려오고, +x 쪽으로 부서져 나간다(필). 한 판 = 끝나지 않는 파도 하나(RUN).
+   b8 난이도(무한의 계단식): 부서짐 속도가 peel → peelMax 로 점점 다가가되 넘지 않는다 → 갈수록 어렵지만 잘 타면 이론상 끝없이 탈 수 있다.
+   중간중간 변주(이벤트): 큰 파도 · 빨리 부서지는 구간 · 잔잔한 구간(쉬어 가기). 판마다 순서·간격이 다르다(씨앗 난수). */
 export const RIDE = {
-  H: 3.6,         /* 최대 높이 m */
+  H: 3.6,         /* 기본 높이 m */
   wf: 3.6,        /* 앞면 폭(작을수록 가파름) */
   wb: 15,         /* 뒷면 폭 */
   speed: 6,       /* 밀려오는 속도 m/s */
-  peel: 6.5,      /* 부서짐이 옆으로 나가는 속도 m/s (처음) */
-  peelUp: 1.5,    /* 오래 버틸수록 부서짐이 이만큼 빨라짐(rampT 초에 걸쳐) → 점점 어려워짐 */
-  rampT: 100,
-  peelUp2: 0.008, /* 그 뒤로도 초당 이만큼(m/s²)씩 계속 빨라짐 → 아무리 잘 타도 언젠가 끝남 */
-  surge: 1.1,     /* 가끔 부서짐이 확 빨라지는 구간 세기 m/s (sin² 모양, surgeT 초마다, surge0 초 뒤부터) */
-  surgeT: 15,
-  surge0: 12,
+  peel: 5.0,      /* 처음 부서짐이 옆으로 나가는 속도 m/s — 처음엔 여유 있게 */
+  peelMax: 8.0,   /* 오래 버틸수록 여기에 다가감(넘지 않음). 시험: 펌핑 잘하는 자동 조종은 20분+ 끝없이, 펌핑 없이 가운데만 지키면 4~5분 */
+  peelTau: 110,   /* 다가가는 빠르기 s (110초에 약 63%) */
+  ev0: 14,        /* 첫 변주가 오는 시각 s */
+  evGap: [9, 16], /* 변주 사이 쉬는 시간 s */
+  evLen: [6, 9],  /* 변주 길이 s */
   peelBlend: 3,   /* 부서진 곳/안 부서진 곳 경계 폭 m */
   broken: 0.55,   /* 부서진 구간 높이 감소 비율 */
   x0: -30, z0: -40, /* 첫 판 파도가 생기는 자리 */
   lip: 0.55,      /* 마루를 해변 쪽으로 밀어 앞면을 가파르게(말려 오는 느낌) — 기울기 < 1 이라 겹치지 않음 */
 };
+/* 변주 종류: 높이 배수 da·부서짐 dp 를 세기 k(갈수록 0.55 → 1)만큼 — 큰 파도는 미는 힘도 세서 속도를 내기 쉽다 */
+export const EVENTS = {
+  big: { w: 0.4, da: 0.5, dp: 0.5, label: '큰 파도가 옵니다' },
+  fast: { w: 0.38, da: 0, dp: 1.25, label: '파도가 빠르게 부서집니다' },
+  calm: { w: 0.22, da: -0.18, dp: -1.0, label: '잔잔한 구간 — 숨 돌리기' },
+};
 
-/* 한 판: 시작 시각·자리. startRun 으로 새 파도를 부르고, endRun(게임 오버) 뒤엔 파도가 2초쯤에 걸쳐 잦아든다 */
-export const RUN = { t0: 0, x0: RIDE.x0, z0: RIDE.z0, idx: 0, end: Infinity };
-export function startRun(t, x0 = RIDE.x0, z0 = RIDE.z0) { RUN.t0 = t; RUN.x0 = x0; RUN.z0 = z0; RUN.idx++; RUN.end = Infinity; }
+const sstep = (a, b, x) => { const u = Math.min(1, Math.max(0, (x - a) / (b - a))); return u * u * (3 - 2 * u); };
+export const level = tr => 1 - Math.exp(-tr / RIDE.peelTau); /* 0 → 1 진행도 */
+
+/* 한 판: 시작 시각·자리·변주 목록. 부서짐 속도는 변주 때문에 식으로 적분이 안 돼서 0.05초 칸 표(xs = 나간 거리)를 필요한 만큼씩 늘려 쓴다 */
+const TAB = 0.05;
+export const RUN = { t0: 0, x0: RIDE.x0, z0: RIDE.z0, idx: 0, end: Infinity, ev: [], evEnd: 0, evI: 0, rng: 1, xs: [], ps: [], as: [] };
+const rnd = () => (RUN.rng = (RUN.rng * 16807) % 2147483647) / 2147483647;
+function moreEvents(upto) {
+  while (RUN.evEnd < upto) {
+    const s = RUN.ev.length ? RUN.evEnd + RIDE.evGap[0] + rnd() * (RIDE.evGap[1] - RIDE.evGap[0]) : RIDE.ev0;
+    let r = rnd(), type = 'calm';
+    for (const k in EVENTS) { if (r < EVENTS[k].w) { type = k; break; } r -= EVENTS[k].w; }
+    if (RUN.ev.length && RUN.ev[RUN.ev.length - 1].type === 'calm' && type === 'calm') type = 'big'; /* 잔잔함은 연달아 안 옴 */
+    const d = RIDE.evLen[0] + rnd() * (RIDE.evLen[1] - RIDE.evLen[0]);
+    RUN.ev.push({ s, d, type, k: 0.55 + 0.45 * level(s) }); RUN.evEnd = s + d;
+  }
+}
+/* tr 초의 (부서짐 속도, 높이 배수). 표를 앞에서부터 차례로 채우므로 변주는 커서(evI)로 찾는다 */
+function shape(tr) {
+  let p = RIDE.peel + (RIDE.peelMax - RIDE.peel) * level(tr), a = 1 + 0.06 * Math.sin(tr * 0.23);
+  while (RUN.evI < RUN.ev.length - 1 && RUN.ev[RUN.evI].s + RUN.ev[RUN.evI].d < tr) RUN.evI++;
+  const e = RUN.ev[RUN.evI];
+  if (e) { const m = sstep(e.s, e.s + 1.8, tr) * (1 - sstep(e.s + e.d - 1.8, e.s + e.d, tr)) * e.k, E = EVENTS[e.type]; p += E.dp * m; a += E.da * m; }
+  return [p, a];
+}
+function fill(tr) {
+  const n = Math.ceil(tr / TAB) + 1;
+  if (RUN.xs.length > n) return;
+  moreEvents(n * TAB + 30);
+  for (let i = RUN.xs.length; i <= n; i++) {
+    const [p, a] = shape(i * TAB); RUN.ps.push(p); RUN.as.push(a);
+    RUN.xs.push(i ? RUN.xs[i - 1] + (RUN.ps[i - 1] + p) * 0.5 * TAB : 0);
+  }
+}
+export function startRun(t, x0 = RIDE.x0, z0 = RIDE.z0, seed) {
+  Object.assign(RUN, { t0: t, x0, z0, end: Infinity, ev: [], evEnd: 0, evI: 0, rng: seed || 1 + Math.floor(Math.random() * 2147483000), xs: [], ps: [], as: [] });
+  RUN.idx++;
+}
+startRun(0, RIDE.x0, RIDE.z0, 7);
 export function endRun(t) { RUN.end = t; }
 export const RUN_FADE = 2.2; /* 끝나고 이만큼 뒤 파도가 다 잦아듦 — 그 뒤에 다시 시작할 수 있음 */
 
-/* 시작 뒤 tr 초 동안 부서짐이 옆으로 나간 거리(빨라지는 몫·확 빨라지는 구간을 적분) */
-export function peelDist(tr) {
-  const R = RIDE, w = 2 * Math.PI / R.surgeT;
-  const ramp = tr < R.rampT ? R.peelUp * tr * tr / (2 * R.rampT) : R.peelUp * (tr - R.rampT / 2);
-  const ts = Math.max(0, tr - R.surge0), tl = Math.max(0, tr - R.rampT);
-  return R.peel * tr + ramp + 0.5 * R.peelUp2 * tl * tl + R.surge * (ts / 2 - Math.sin(w * ts) / (2 * w));
+const lerpTab = (arr, tr) => { const f = tr / TAB, i = Math.floor(f), u = f - i; return arr[i] + (arr[i + 1] - arr[i]) * u; };
+/* 시작 뒤 tr 초 동안 부서짐이 옆으로 나간 거리 */
+export function peelDist(tr) { tr = Math.max(0, tr); fill(tr); return lerpTab(RUN.xs, tr); }
+/* 곧 올(또는 지금인) 변주: ahead 초 안에 시작하면 { type, label, in: 남은 초(음수면 진행 중) } */
+export function eventAt(lt, ahead = 2.5) {
+  moreEvents(lt + ahead + 1);
+  for (let i = Math.max(0, RUN.evI - 1); i < RUN.ev.length; i++) { const e = RUN.ev[i]; if (e.s + e.d < lt) continue; if (e.s - lt > ahead) break; return { type: e.type, label: EVENTS[e.type].label, in: e.s - lt }; }
+  return null;
 }
-const peelAt = tr => RIDE.peel + RIDE.peelUp * Math.min(1, tr / RIDE.rampT) + RIDE.peelUp2 * Math.max(0, tr - RIDE.rampT) + RIDE.surge * Math.sin(Math.PI * Math.max(0, tr - RIDE.surge0) / RIDE.surgeT) ** 2;
-/* 지금 확 빨라지는 구간인지(0~1) — 화면 안내용 */
-export const surgeOf = lt => lt > RIDE.surge0 ? Math.sin(Math.PI * (lt - RIDE.surge0) / RIDE.surgeT) ** 2 : 0;
 
 /* 하늘 색(바다 비침·안개·하늘 돔이 같이 씀) */
 export const SKY = { top: '#3f93e6', hor: '#d6effc', sun: [0.35, 0.8, 0.45] };
 
-const sstep = (a, b, x) => { const u = Math.min(1, Math.max(0, (x - a) / (b - a))); return u * u * (3 - 2 * u); };
-
-/* 시간 t의 타는 파도 상태 — 4초에 걸쳐 일어나고, 게임 오버 전까지 끝나지 않는다. 높이는 천천히 조금 오르내림 */
+/* 시간 t의 타는 파도 상태 — 4초에 걸쳐 일어나고, 게임 오버 전까지 끝나지 않는다 */
 export function rideState(t) {
   const lt = t - RUN.t0, tr = Math.max(0, lt);
   const env = sstep(0, 4, lt) * (t > RUN.end ? 1 - sstep(RUN.end + 0.4, RUN.end + RUN_FADE, t) : 1);
-  return { idx: RUN.idx, lt, A: RIDE.H * env * (1 + 0.08 * Math.sin(tr * 0.23)), zc: RUN.z0 + RIDE.speed * tr, xb: RUN.x0 + peelDist(tr), peel: peelAt(tr), active: env > 0.01 };
+  fill(tr);
+  return { idx: RUN.idx, lt, A: RIDE.H * env * lerpTab(RUN.as, tr), zc: RUN.z0 + RIDE.speed * tr, xb: RUN.x0 + lerpTab(RUN.xs, tr), peel: lerpTab(RUN.ps, tr), active: env > 0.01 };
 }
 
 /* 원래 자리 (x0,z0)의 변위와 법선 — 셰이더 main과 같은 식 */
@@ -165,9 +206,6 @@ uniform vec3 uFoamCol;
 uniform vec3 uFog;
 uniform vec2 uFogRange;
 uniform float uToon;
-uniform sampler2D uRefl;
-uniform mat4 uReflM;
-uniform vec4 uReflP;  /* 선수 x, 거울면 높이, 선수 z, 켬 */
 varying vec3 vW;
 varying vec3 vN;
 varying float vFoam;
@@ -220,18 +258,6 @@ void main(){
   float sp2 = vnoise(p * 4.5 + T * vec2(1.3, -0.9)) * vnoise(p * 2.2 - T * 0.7);
   float glint = max(step(0.5, spec), smoothstep(0.5, 0.56, sp2) * (1.0 - smoothstep(8.0, 40.0, dist)) * 0.8);
   col = mix(col, vec3(1.0), glint * (1.0 - vFoam));
-  /* 선수 물 비침: 거울 카메라 그림을 물결 법선만큼 흔들어 읽음. 선수 둘레 7m 안, 거품 위엔 안 비침, 살짝 물빛을 입힘 */
-  if (uReflP.w > 0.5) {
-    float rd = length(vW.xz - uReflP.xz), fade = 1.0 - smoothstep(3.0, 7.0, rd);
-    if (fade > 0.0) {
-      vec4 pr = uReflM * vec4(vW.x + N.x * 0.45, uReflP.y, vW.z + N.z * 0.45, 1.0);
-      if (pr.w > 0.0) {
-        vec4 rc = texture2D(uRefl, pr.xy / pr.w);
-        float ra = rc.a * fade * (1.0 - smoothstep(0.05, 0.4, vFoam)) * mix(clamp(0.3 + F, 0.0, 0.7), 0.55, uToon);
-        col = mix(col, rc.rgb * vec3(0.62, 0.8, 0.92), ra);
-      }
-    }
-  }
   /* 거품: 딱 끊긴 흰 무늬 + 바깥에 하늘색 테두리 한 줄(카툰) */
   float nz = vnoise(vW.xz * 0.55 + vec2(T * 0.3, T * 0.7)) * 0.6 + vnoise(vW.xz * 1.7) * 0.4;
   float th = 0.62 - vFoam * 0.55, on = step(0.08, vFoam);
@@ -282,9 +308,6 @@ export function createOcean({ mobile }) {
     uFog: { value: new THREE.Color(SKY.hor) },
     uFogRange: { value: new THREE.Vector2(80, 240) },
     uToon: { value: /[?&]toon=0/.test(location.search) ? 0 : 1 }, /* ?toon=0 : 시험용 — b6 부드러운 바다로 비교 */
-    uRefl: { value: null },
-    uReflM: { value: new THREE.Matrix4() },
-    uReflP: { value: new THREE.Vector4() },
   };
   const mat = new THREE.ShaderMaterial({ uniforms, vertexShader: VERT, fragmentShader: FRAG });
   const ringMat = mat.clone();

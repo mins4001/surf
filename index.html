@@ -3,37 +3,80 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, user-scalable=no">
-<title>서핑</title>
-<link rel="preconnect" href="https://fonts.googleapis.com">
-<link href="https://fonts.googleapis.com/css2?family=Black+Han+Sans&display=swap" rel="stylesheet">
+<meta name="theme-color" content="#0b2a4a">
+<title>SURF — 끝없는 파도</title>
+<link rel="preconnect" href="https://cdn.jsdelivr.net">
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/gh/orioncactus/pretendard@v1.3.9/dist/web/variable/pretendardvariable-dynamic-subset.min.css">
 <style>
-  html, body { margin: 0; height: 100%; background: #0c0614; overflow: hidden; touch-action: none; overscroll-behavior: none; }
+  :root { --ink: #0b2a4a; --sub: #5d7896; --glass: rgba(255, 255, 255, .16); --line: rgba(255, 255, 255, .38); --hot: #ff8a3d; }
+  html, body { margin: 0; height: 100%; background: #0b2a4a; overflow: hidden; touch-action: none; overscroll-behavior: none; -webkit-tap-highlight-color: transparent; }
+  body { font-family: 'Pretendard Variable', Pretendard, -apple-system, 'Apple SD Gothic Neo', sans-serif; color: #fff; -webkit-font-smoothing: antialiased; }
   /* 세로 게임: 폰은 꽉 차게, PC는 가운데 9:16 틀 */
-  #stage { position: relative; height: 100dvh; width: min(100vw, calc(100dvh * 9 / 16)); margin: 0 auto; overflow: hidden; }
+  #stage { position: relative; height: 100dvh; width: min(100vw, calc(100dvh * 9 / 16)); margin: 0 auto; overflow: hidden; user-select: none; -webkit-user-select: none; }
   #stage canvas { display: block; width: 100%; height: 100%; }
-  .chip {
-    position: absolute; font-family: 'Black Han Sans', sans-serif; color: #fff; font-size: 18px; letter-spacing: .5px;
-    -webkit-text-stroke: 1px #0c0614; paint-order: stroke fill; text-shadow: 0 2px 0 #0c0614;
-    background: #2b86d8; border: 3px solid #0c0614; border-radius: 14px; box-shadow: 0 5px 0 #0c0614;
-    padding: 6px 12px; pointer-events: none; user-select: none;
-  }
-  #spd { top: calc(12px + env(safe-area-inset-top)); left: 12px; background: #2b86d8; transition: background .15s; }
-  #spd.hot { background: #ff8a3d; }
-  #fps { top: calc(12px + env(safe-area-inset-top)); right: 12px; font-size: 14px; background: #1d4fa0; }
-  #snd { top: calc(58px + env(safe-area-inset-top)); right: 12px; font-size: 13px; padding: 4px 10px; background: #ff8a3d; pointer-events: auto; cursor: pointer; }
-  #build { bottom: calc(12px + env(safe-area-inset-bottom)); right: 12px; font-size: 12px; padding: 3px 8px; background: #1d4fa0; }
-  #msg { bottom: calc(14px + env(safe-area-inset-bottom)); left: 12px; right: 56px; width: fit-content; font-size: 15px; line-height: 1.35; background: #5fc8f0; }
-  /* 점수: 버틴 초 — 가운데 위 크게. 기다릴 땐 작게 최고 기록 */
-  #score { top: calc(10px + env(safe-area-inset-top)); left: 50%; transform: translateX(-50%); font-size: 30px; padding: 4px 16px; background: #ffd23d; color: #fff; }
-  #score.small { font-size: 16px; top: calc(56px + env(safe-area-inset-top)); background: #1d4fa0; }
-  /* 게임 오버 판 */
-  #over { top: 34%; left: 50%; transform: translate(-50%, -50%); text-align: center; padding: 14px 22px 12px; background: #ff5a5f; min-width: 190px; }
-  #over.nb { background: #ff8a3d; }
-  #over .t { font-size: 32px; }
-  #over .w { font-size: 15px; margin-top: 2px; }
-  #over .a { font-size: 24px; margin-top: 8px; }
-  #over .b { font-size: 16px; margin-top: 2px; }
-  #over .k { font-size: 14px; margin-top: 10px; opacity: .9; }
+  .num { font-variant-numeric: tabular-nums; letter-spacing: -.02em; }
+  button { font: inherit; border: 0; cursor: pointer; -webkit-appearance: none; appearance: none; }
+
+  /* ===== 플레이 중: 점수(버틴 초) + 변주 안내 ===== */
+  #hud { position: absolute; left: 0; right: 0; top: calc(14px + env(safe-area-inset-top)); display: flex; flex-direction: column; align-items: center; pointer-events: none; transition: opacity .35s; }
+  #hud.off { opacity: 0; }
+  #score { font-weight: 800; font-size: 52px; line-height: 1; text-shadow: 0 2px 14px rgba(4, 30, 70, .35), 0 1px 2px rgba(4, 30, 70, .3); }
+  #score .u { font-size: 20px; font-weight: 700; margin-left: 3px; opacity: .9; }
+  #bestline { margin-top: 6px; font-size: 11px; font-weight: 700; letter-spacing: .22em; opacity: .85; text-shadow: 0 1px 6px rgba(4, 30, 70, .4); }
+  #event { margin-top: 14px; padding: 8px 16px; border-radius: 999px; font-size: 14px; font-weight: 700; letter-spacing: -.01em;
+    background: var(--glass); border: 1px solid var(--line); -webkit-backdrop-filter: blur(10px); backdrop-filter: blur(10px);
+    box-shadow: 0 6px 20px rgba(4, 30, 70, .18); opacity: 0; transform: translateY(-6px) scale(.96); transition: opacity .3s, transform .3s; }
+  #event.on { opacity: 1; transform: none; }
+  #event.big { background: rgba(255, 138, 61, .85); border-color: rgba(255, 255, 255, .5); }
+  #event.fast { background: rgba(255, 90, 95, .82); border-color: rgba(255, 255, 255, .5); }
+  #event.calm { background: rgba(64, 196, 170, .78); border-color: rgba(255, 255, 255, .5); }
+
+  /* ===== 화면 판 공통 ===== */
+  .screen { position: absolute; inset: 0; display: flex; flex-direction: column; transition: opacity .45s; }
+  .screen.off { opacity: 0; pointer-events: none; }
+
+  /* ===== 시작 화면: 뒤로 3D 바다가 출렁이고 선수가 자동으로 탄다 ===== */
+  #title { justify-content: space-between; background:
+      linear-gradient(to bottom, rgba(8, 36, 72, .5) 0%, rgba(8, 36, 72, 0) 34%),
+      linear-gradient(to top, rgba(6, 30, 60, .62) 0%, rgba(6, 30, 60, 0) 42%); }
+  #title .top { padding: calc(56px + env(safe-area-inset-top)) 28px 0; text-align: center; }
+  #title .kicker { font-size: 11px; font-weight: 700; letter-spacing: .42em; opacity: .9; margin-left: .42em; }
+  #title h1 { margin: 10px 0 0; font-size: 92px; font-weight: 900; line-height: .9; letter-spacing: -.045em; font-style: italic;
+    text-shadow: 0 6px 30px rgba(4, 30, 70, .35); }
+  #title h1 span { display: inline-block; background: linear-gradient(180deg, #fff 55%, #bfe9ff); -webkit-background-clip: text; background-clip: text; color: transparent; padding-right: .06em; }
+  #title .sub { margin-top: 14px; font-size: 15px; font-weight: 500; opacity: .92; letter-spacing: -.01em; text-shadow: 0 1px 8px rgba(4, 30, 70, .4); }
+  #title .bottom { padding: 0 28px calc(34px + env(safe-area-inset-bottom)); display: flex; flex-direction: column; align-items: center; }
+  #title .best { font-size: 13px; font-weight: 600; opacity: .9; margin-bottom: 14px; letter-spacing: .02em; }
+  #title .best b { font-weight: 800; margin-left: 6px; }
+  .btn { width: min(100%, 260px); padding: 17px 0; border-radius: 999px; font-size: 17px; font-weight: 800; letter-spacing: -.01em; transition: transform .12s, opacity .2s; }
+  .btn:active { transform: scale(.97); }
+  .btn.pri { background: #fff; color: var(--ink); box-shadow: 0 12px 30px rgba(4, 30, 70, .28); }
+  #start { animation: breathe 2.6s ease-in-out infinite; }
+  @keyframes breathe { 50% { box-shadow: 0 12px 30px rgba(4, 30, 70, .28), 0 0 0 10px rgba(255, 255, 255, .12); } }
+  .guide { display: flex; gap: 10px; margin-top: 22px; width: 100%; max-width: 320px; }
+  .guide div { flex: 1; text-align: center; font-size: 11px; font-weight: 600; line-height: 1.35; opacity: .9; }
+  .guide svg { display: block; margin: 0 auto 6px; width: 26px; height: 26px; }
+  .guide b { display: block; font-size: 12px; font-weight: 800; }
+  #build { position: absolute; right: 12px; bottom: calc(8px + env(safe-area-inset-bottom)); font-size: 10px; opacity: .45; pointer-events: none; }
+
+  /* ===== 게임 오버 ===== */
+  #over { align-items: center; justify-content: center; background: rgba(6, 26, 52, .32); -webkit-backdrop-filter: blur(3px); backdrop-filter: blur(3px); }
+  #over .card { width: min(82%, 300px); padding: 26px 22px 16px; border-radius: 28px; background: rgba(255, 255, 255, .94); color: var(--ink); text-align: center;
+    box-shadow: 0 24px 60px rgba(4, 26, 56, .35); transform: translateY(14px) scale(.97); transition: transform .45s cubic-bezier(.2, .9, .3, 1.2); }
+  #over:not(.off) .card { transform: none; }
+  #over .label { font-size: 11px; font-weight: 800; letter-spacing: .34em; color: var(--sub); margin-left: .34em; }
+  #over .why { margin-top: 6px; font-size: 15px; font-weight: 600; color: #34506d; }
+  #over .big { margin-top: 14px; font-size: 68px; font-weight: 900; line-height: 1; letter-spacing: -.04em; }
+  #over .big .u { font-size: 22px; font-weight: 800; margin-left: 3px; letter-spacing: 0; }
+  #over .rec { margin-top: 10px; font-size: 13px; font-weight: 600; color: var(--sub); min-height: 24px; }
+  #over .badge { display: inline-block; padding: 5px 12px; border-radius: 999px; font-size: 11px; font-weight: 800; letter-spacing: .2em; color: #fff; background: linear-gradient(90deg, #ff7a3d, #ffb13d); }
+  #over .btn.pri { width: 100%; margin-top: 18px; background: var(--ink); color: #fff; box-shadow: 0 10px 24px rgba(11, 42, 74, .3); }
+  #over .btn.pri[disabled] { opacity: .35; }
+  #over .ghost { margin-top: 6px; padding: 12px 18px; background: none; color: var(--sub); font-size: 14px; font-weight: 700; }
+
+  /* 화면 바꿀 때 잠깐 하얗게(파도가 바뀌는 순간을 가림) */
+  #fade { position: absolute; inset: 0; background: #eaf6ff; opacity: 0; pointer-events: none; transition: opacity .3s; }
+  #fade.on { opacity: 1; }
   #dbg { position: absolute; left: 0; top: 60px; font: 11px monospace; color: #000; background: #fff8; pointer-events: none; }
 </style>
 <script type="importmap">
@@ -45,15 +88,44 @@
 </head>
 <body>
 <div id="stage">
-  <div class="chip" id="spd">서핑</div>
-  <div class="chip" id="fps">— fps</div>
-  <div class="chip" id="snd">소리 켬</div>
-  <div class="chip" id="score" style="display:none"></div>
-  <div class="chip" id="over" style="display:none"></div>
-  <div class="chip" id="msg"></div>
+  <div id="hud" class="off">
+    <div id="score" class="num"><span class="n">0.0</span><span class="u">초</span></div>
+    <div id="bestline"></div>
+    <div id="event"></div>
+  </div>
+
+  <div id="title" class="screen">
+    <div class="top">
+      <div class="kicker">ENDLESS WAVE</div>
+      <h1><span>SURF</span></h1>
+      <div class="sub">끝없는 파도 위에서, 얼마나 버틸 수 있을까</div>
+    </div>
+    <div class="bottom">
+      <div class="best" id="tbest"></div>
+      <button class="btn pri" id="start">시작하기</button>
+      <div class="guide">
+        <div><svg viewBox="0 0 26 26" fill="none" stroke="#fff" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 13h18M8 9l-4 4 4 4M18 9l4 4-4 4"/></svg><b>좌우로 끌기</b>방향</div>
+        <div><svg viewBox="0 0 26 26" fill="none" stroke="#fff" stroke-width="2" stroke-linecap="round"><circle cx="9" cy="13" r="4"/><circle cx="17" cy="13" r="4"/></svg><b>두 번 톡</b>펌핑 · 가속</div>
+        <div><svg viewBox="0 0 26 26" fill="none" stroke="#fff" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M13 22V5M8 10l5-5 5 5"/></svg><b>위로 쓸기</b>점프</div>
+      </div>
+    </div>
+  </div>
+
+  <div id="over" class="screen off">
+    <div class="card">
+      <div class="label">GAME OVER</div>
+      <div class="why" id="owhy"></div>
+      <div class="big num"><span class="n" id="oscore">0.0</span><span class="u">초</span></div>
+      <div class="rec" id="orec"></div>
+      <button class="btn pri" id="retry">다시 하기</button>
+      <button class="ghost" id="home">처음으로</button>
+    </div>
+  </div>
+
+  <div id="fade"></div>
   <div id="dbg"></div>
-  <div class="chip" id="build"></div>
+  <div id="build"></div>
 </div>
-<script type="module" src="./surf.js?v=7"></script>
+<script type="module" src="./surf.js?v=8"></script>
 </body>
 </html>
