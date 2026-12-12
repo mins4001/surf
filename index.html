@@ -1,0 +1,41 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, user-scalable=no">
+<title>서핑</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Black+Han+Sans&display=swap" rel="stylesheet">
+<style>
+  html, body { margin: 0; height: 100%; background: #0c0614; overflow: hidden; touch-action: none; overscroll-behavior: none; }
+  /* 세로 게임: 폰은 꽉 차게, PC는 가운데 9:16 틀 */
+  #stage { position: relative; height: 100dvh; width: min(100vw, calc(100dvh * 9 / 16)); margin: 0 auto; overflow: hidden; }
+  #stage canvas { display: block; width: 100%; height: 100%; }
+  .chip {
+    position: absolute; font-family: 'Black Han Sans', sans-serif; color: #fff; font-size: 18px; letter-spacing: .5px;
+    -webkit-text-stroke: 1px #0c0614; paint-order: stroke fill; text-shadow: 0 2px 0 #0c0614;
+    background: #2b86d8; border: 3px solid #0c0614; border-radius: 14px; box-shadow: 0 5px 0 #0c0614;
+    padding: 6px 12px; pointer-events: none; user-select: none;
+  }
+  #title { top: calc(12px + env(safe-area-inset-top)); left: 12px; background: #ff8a3d; }
+  #fps { top: calc(12px + env(safe-area-inset-top)); right: 12px; font-size: 14px; background: #1d4fa0; }
+  #build { bottom: calc(12px + env(safe-area-inset-bottom)); right: 12px; font-size: 12px; padding: 3px 8px; background: #1d4fa0; }
+  #hint { bottom: calc(14px + env(safe-area-inset-bottom)); left: 12px; font-size: 14px; background: #5fc8f0; }
+</style>
+<script type="importmap">
+{ "imports": {
+  "three": "https://cdn.jsdelivr.net/npm/three@0.169.0/build/three.module.js",
+  "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.169.0/examples/jsm/"
+} }
+</script>
+</head>
+<body>
+<div id="stage">
+  <div class="chip" id="title">서핑 · 파도 시험</div>
+  <div class="chip" id="fps">— fps</div>
+  <div class="chip" id="hint">끌어서 카메라 돌리기</div>
+  <div class="chip" id="build"></div>
+</div>
+<script type="module" src="./surf.js?v=1"></script>
+</body>
+</html>
