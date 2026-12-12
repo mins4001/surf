@@ -23,6 +23,17 @@
   #snd { top: calc(58px + env(safe-area-inset-top)); right: 12px; font-size: 13px; padding: 4px 10px; background: #ff8a3d; pointer-events: auto; cursor: pointer; }
   #build { bottom: calc(12px + env(safe-area-inset-bottom)); right: 12px; font-size: 12px; padding: 3px 8px; background: #1d4fa0; }
   #msg { bottom: calc(14px + env(safe-area-inset-bottom)); left: 12px; right: 56px; width: fit-content; font-size: 15px; line-height: 1.35; background: #5fc8f0; }
+  /* 점수: 버틴 초 — 가운데 위 크게. 기다릴 땐 작게 최고 기록 */
+  #score { top: calc(10px + env(safe-area-inset-top)); left: 50%; transform: translateX(-50%); font-size: 30px; padding: 4px 16px; background: #ffd23d; color: #fff; }
+  #score.small { font-size: 16px; top: calc(56px + env(safe-area-inset-top)); background: #1d4fa0; }
+  /* 게임 오버 판 */
+  #over { top: 34%; left: 50%; transform: translate(-50%, -50%); text-align: center; padding: 14px 22px 12px; background: #ff5a5f; min-width: 190px; }
+  #over.nb { background: #ff8a3d; }
+  #over .t { font-size: 32px; }
+  #over .w { font-size: 15px; margin-top: 2px; }
+  #over .a { font-size: 24px; margin-top: 8px; }
+  #over .b { font-size: 16px; margin-top: 2px; }
+  #over .k { font-size: 14px; margin-top: 10px; opacity: .9; }
   #dbg { position: absolute; left: 0; top: 60px; font: 11px monospace; color: #000; background: #fff8; pointer-events: none; }
 </style>
 <script type="importmap">
@@ -37,10 +48,12 @@
   <div class="chip" id="spd">서핑</div>
   <div class="chip" id="fps">— fps</div>
   <div class="chip" id="snd">소리 켬</div>
+  <div class="chip" id="score" style="display:none"></div>
+  <div class="chip" id="over" style="display:none"></div>
   <div class="chip" id="msg"></div>
   <div id="dbg"></div>
   <div class="chip" id="build"></div>
 </div>
-<script type="module" src="./surf.js?v=6"></script>
+<script type="module" src="./surf.js?v=7"></script>
 </body>
 </html>

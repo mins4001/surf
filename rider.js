@@ -133,7 +133,7 @@ export function createRider(scene) {
   root.add(body);
   scene.add(root);
 
-  let calibN = 0, FT = { L_: { sole: ANKLE, down: 0 }, R_: { sole: ANKLE, down: 0 } }, MX0 = 0, MZ0 = 0, bodyMesh = null, ready = false, B = {}, REST = {}, model = null, crouch0 = 0, ankleH = 0.08, LT = 0, LC = 0, HM = null, BASEC = null, parts = null;
+  let calibN = 0, FT = { L_: { sole: ANKLE, down: 0 }, R_: { sole: ANKLE, down: 0 } }, MX0 = 0, MZ0 = 0, bodyMesh = null, ready = false, B = {}, REST = {}, model = null, crouch0 = 0, ankleH = 0.08, LT = 0, LC = 0, HM = null, BASEC = null, parts = null, HGr = null;
 
   new GLTFLoader().load(MODEL_URL, gl => {
     model = gl.scene;
@@ -176,7 +176,7 @@ export function createRider(scene) {
     if (HM && B.Head) {
       const HG = new THREE.Group();
       HG.position.copy(HM.lc); HG.quaternion.setFromRotationMatrix(new THREE.Matrix4().makeBasis(HM.X, HM.Y, HM.Z)); HG.scale.setScalar(HM.rl);
-      B.Head.add(HG);
+      B.Head.add(HG); HGr = HG;
       parts = mkParts(THREE, pmat, { load: u => new GLTFLoader().loadAsync(u), clone: o => SkeletonUtils.clone(o) });
       HG.add(parts.root);
       parts.set(PSET);
@@ -291,10 +291,41 @@ export function createRider(scene) {
 
   /* 자연스러운 움직임: 입력값은 바로 쓰지 않고 스프링(임계 감쇠)으로 0.15~0.3초에 걸쳐 따라가게 한다 → 자세가 툭툭 바뀌지 않음
      [값, 속도, 빠르기 w] — w 가 클수록 빨리 따라감 */
-  const SP = { crouch: [0.5, 0, 10], lean: [0, 0, 6], fore: [0, 0, 5], turn: [0, 0, 6], pump: [0, 0, 16], air: [0, 0, 8], fall: [0, 0, 5] };
+  const SP = { crouch: [0.5, 0, 10], lean: [0, 0, 6], fore: [0, 0, 5], turn: [0, 0, 6], pump: [0, 0, 16], air: [0, 0, 8], fall: [0, 0, 5], look: [0, 0, 4], foam: [0, 0, 3] };
   const spring = (k, x, dt) => { const s = SP[k], w = s[2]; s[1] += (w * w * (x - s[0]) - 2 * w * s[1]) * dt; s[0] += s[1] * dt; return s[0]; };
-  /* 상체·팔은 앞 프레임 자세와 한 번 더 섞어 잔떨림(물 높이·너울)을 거른다 */
-  const UPPER = ['Spine01', 'Spine02', 'NeckTwist01', 'L_Upperarm', 'L_Forearm', 'R_Upperarm', 'R_Forearm'], PREV = {};
+  /* 상체는 앞 프레임 자세와 한 번 더 섞어 잔떨림(물 높이·너울)을 거른다. 팔은 따로 방향 스프링(아래 armSp)으로 */
+  const UPPER = ['Spine01', 'Spine02', 'NeckTwist01', 'Head'], PREV = {};
+  /* 팔 방향 스프링: 살짝 덜 감쇠(z<1)라 몸이 휙 돌거나 보드가 출렁이면 팔이 늦게 따라오다 조금 넘쳤다 돌아온다(여운).
+     월드 방향으로 따라가므로 보드가 기울어도 팔은 관성으로 버팀 */
+  const AS = {}, _sa = new THREE.Vector3();
+  const armSp = (k, tgt, dt, w, z) => {
+    let a = AS[k]; if (!a) a = AS[k] = { p: tgt.clone(), v: new THREE.Vector3(), o: new THREE.Vector3() };
+    _sa.subVectors(tgt, a.p).multiplyScalar(w * w).addScaledVector(a.v, -2 * z * w);
+    a.v.addScaledVector(_sa, dt); a.p.addScaledVector(a.v, dt);
+    if (a.p.lengthSq() < 1e-6) a.p.copy(tgt);
+    return a.o.copy(a.p).normalize();
+  };
+  /* 뼈를 자기 방향(뼈→자식) 축으로 비튼다 — 겨눈 방향은 그대로 두고 어깨·가슴만 돌림 */
+  const _tw = new THREE.Vector3();
+  function twist(bone, child, ang) {
+    bone.getWorldPosition(_a); child.getWorldPosition(_b); _tw.subVectors(_b, _a).normalize();
+    _q.setFromAxisAngle(_tw, ang); bone.getWorldQuaternion(_qw); _qw.premultiply(_q);
+    bone.parent.getWorldQuaternion(_qp); bone.quaternion.copy(_qp.invert().multiply(_qw)); bone.updateMatrixWorld(true);
+  }
+  /* 시선: 얼굴 앞(HG 의 +Z)을 보드 좌표의 (yaw, pitch) 쪽으로 돌린다. yaw 0 = 가슴 쪽(해변), + = 노즈 쪽 */
+  const _fz = new THREE.Vector3(), _gz = new THREE.Vector3();
+  function gaze(yaw, pitch) {
+    if (!HGr || !B.Head) return;
+    HGr.getWorldQuaternion(_qw); _fz.set(0, 0, 1).applyQuaternion(_qw);
+    _gz.copy(dirU(Math.sin(yaw) * Math.cos(pitch), Math.sin(pitch), Math.cos(yaw) * Math.cos(pitch), 0.85));
+    _q.setFromUnitVectors(_fz, _gz);
+    B.Head.getWorldQuaternion(_qw); _qw.premultiply(_q);
+    B.Head.parent.getWorldQuaternion(_qp); B.Head.quaternion.copy(_qp.invert().multiply(_qw)); B.Head.updateMatrixWorld(true);
+  }
+  /* 시선 고르기: 1~2.6초 머물다 다음 볼 곳으로 빠르게 옮김(사람 눈처럼). 거품이 가까우면 가끔 뒤를 힐끗 */
+  const GZ = { t: 0, ny: 0, np: 0, glance: 0, yaw: [0.7, 0, 13], pitch: [-0.1, 0, 13] };
+  const sp2 = (s, x, dt) => { const w = s[2]; s[1] += (w * w * (x - s[0]) - 2 * w * s[1]) * dt; s[0] += s[1] * dt; return s[0]; };
+  let seed = 1; const rnd = () => (seed = (seed * 16807) % 2147483647) / 2147483647;
   /* 숨 쉬듯 불규칙한 작은 흔들림(서로 안 맞는 주기 둘을 섞음) */
   const wob = (t, a, b) => Math.sin(t * a) * 0.6 + Math.sin(t * b + 1.3) * 0.4;
   const mix3 = (a, b, k) => a.lerp(b, k).normalize();
@@ -303,7 +334,8 @@ export function createRider(scene) {
     root,
     get ready() { return ready; },
     /* 자세. g = { crouch 0~1 무릎 굽힘, lean -1~1 몸 전체가 도는 안쪽으로 기우는 정도(+ = 가슴 쪽, 옆 가속도에서 옴),
-       fore -1~1 앞발/뒷발 무게(+ = 앞발, 가속할 때), turn -1~1 도는 빠르기, pump 0~1, air bool, fall bool }  t 시간, dt 프레임 간격 */
+       fore -1~1 앞발/뒷발 무게(+ = 앞발, 가속할 때), turn -1~1 도는 빠르기, pump 0~1, air bool, fall bool,
+       look -1~1 가는 쪽(+ 아래), foam 0~1 거품이 가까운 정도, speed m/s }  t 시간, dt 프레임 간격 */
     pose(g, t, dt) {
       if (!ready) return;
       dt = Math.min(dt || 1 / 60, 0.05);
@@ -323,24 +355,49 @@ export function createRider(scene) {
       if (over > 0) { model.position.y -= over / model.parent.getWorldScale(_t1).y; root.updateMatrixWorld(true); }
 
       /* 상체: 하늘 위를 6할 따라 균형(보드가 물결에 기울어도 버팀) + 숙임 + 안쪽 기울기의 나머지 + 앞뒤 무게 · 넘어지면 등 쪽으로 젖혀짐 */
+      const lk = spring('look', g.look || 0, dt), fm = spring('foam', g.foam || 0, dt), spd = Math.min(1, (g.speed || 0) / 12);
       const n1 = wob(t, 1.1, 2.7) * 0.04;
       aim(B.Spine01, B.Spine02, dirU(0.1 + 0.14 * fo + 0.1 * tn, 1, 0.2 + 0.22 * c + 0.3 * ln + n1 - 0.9 * fl, 0.6));
       aim(B.Spine02, B.NeckTwist01, dirU(0.18 + 0.1 * fo + 0.12 * tn, 1, 0.1 + 0.15 * c + 0.2 * ln - 0.6 * fl, 0.7));
-      /* 머리: 가는 쪽(노즈)을 보며 수평을 지킴 */
-      aim(B.NeckTwist01, B.Head, dirU(0.3 + 0.2 * tn, 1, 0.02 - 0.15 * ln, 0.85));
+      /* 어깨가 도는 쪽으로 먼저 돈다(서핑 턴은 시선 → 어깨 → 보드 순서). 기본은 노즈 쪽으로 조금 열어 둠 */
+      twist(B.Spine02, B.NeckTwist01, (0.22 + 0.3 * tn + 0.1 * lk) * (1 - fl));
+      aim(B.NeckTwist01, B.Head, dirU(0.2 + 0.15 * tn, 1, 0.02 - 0.15 * ln, 0.85));
 
-      /* 팔: 앞팔은 노즈 쪽, 뒷팔은 테일 쪽으로 벌려 균형. 도는 쪽으로 앞팔이 먼저 감(리드), 크게 기울면 바깥 팔이 들려 균형,
-         펌핑 땐 팔이 내려갔다 올라옴, 공중에선 양팔을 위로 벌림, 넘어지면 허우적거림 */
-      const sw = wob(t, 1.7, 3.1) * 0.1, up = 0.55 * ai - 0.35 * pm, lift = 0.4 * Math.abs(ln);
-      const la = dirU(1, -0.45 + sw + up + lift * 0.5, 0.3 + 0.55 * tn + 0.3 * ln, 0.4), lf = dirU(1, -0.12 + sw + up * 0.8, 0.5 + 0.5 * tn + 0.3 * ln, 0.4);
-      const ra = dirU(-1, -0.35 - sw + up + lift, 0.2 - 0.35 * tn - 0.2 * ln, 0.4), rf = dirU(-0.8, -0.5 - sw + up * 0.8 + lift, 0.4 - 0.3 * tn, 0.4);
+      /* 시선: 기본은 노즈 쪽 앞(가는 곳). 위로 갈 땐 마루를 올려다보고, 내려갈 땐 앞쪽 아래를, 공중에선 착지할 물을 본다.
+         1~2.6초마다 살짝 다른 곳으로 옮기고, 거품이 가까우면 가끔 뒤(가슴 쪽)를 힐끗 본다 */
+      GZ.t -= dt;
+      if (GZ.t <= 0) {
+        GZ.t = 1 + rnd() * 1.6; GZ.ny = (rnd() - 0.5) * 0.4; GZ.np = (rnd() - 0.5) * 0.22;
+        GZ.glance = fm > 0.4 && rnd() < 0.45 ? 0.6 + rnd() * 0.3 : 0;
+      }
+      if (GZ.glance > 0) GZ.glance -= dt;
+      let yawT = 0.75 + 0.35 * tn - 0.25 * lk + GZ.ny, pitT = -0.12 - 0.22 * lk - 0.08 * c + GZ.np;
+      if (GZ.glance > 0) { yawT = -0.35; pitT = -0.05; }
+      yawT = yawT * (1 - ai) + 0.4 * ai; pitT = pitT * (1 - ai) - 0.5 * ai;
+      if (fl > 0.01) { yawT = yawT * (1 - fl) + Math.sin(t * 5.3) * 0.5 * fl; pitT = pitT * (1 - fl) + 0.5 * fl; }
+      gaze(sp2(GZ.yaw, yawT, dt), sp2(GZ.pitch, pitT, dt));
+
+      /* 팔: 앞팔(왼팔)은 노즈 쪽, 뒷팔(오른팔)은 테일 쪽으로 벌려 균형.
+         - 도는 쪽으로 앞팔이 먼저 감(리드), 뒷팔은 반대로 감아 몸을 비튼다
+         - 위로 갈 땐 앞손이 마루 쪽(등 뒤)으로, 내려갈 땐 해변 쪽으로 가리킴
+         - 세게 돌면 원심력처럼 팔이 바깥으로 쏠리고, 크게 기울면 바깥 팔이 들려 균형
+         - 빠르면 팔을 낮게 모음, 펌핑 땐 내렸다 휙 올림, 공중에선 양팔을 위로 벌림, 넘어지면 허우적
+         - 팔꿈치는 힘을 빼면 아래로 처지고 동작할 땐 펴짐. 손끝은 느린 두 흔들림으로 떠다님 */
+      const sw = wob(t, 1.7, 3.1) * 0.1, up = 0.55 * ai - 0.35 * pm, lift = 0.4 * Math.abs(ln), low = 0.18 * spd * (1 - ai);
+      const act = Math.min(1, Math.abs(tn) + Math.abs(ln) * 0.6 + pm), droop = 0.25 * (1 - act);
+      const hdL = wob(t + 3.7, 0.9, 2.3) * 0.08, hdR = wob(t + 1.3, 1.05, 2.1) * 0.08;
+      const la = dirU(1 - 0.15 * spd, -0.45 + sw + up + lift * 0.5 - low, 0.3 + 0.55 * tn + 0.3 * ln + 0.25 * lk + hdL, 0.4);
+      const lf = dirU(1, -0.12 + sw + up * 0.8 - droop - low, 0.5 + 0.5 * tn + 0.3 * ln + 0.3 * lk + hdL, 0.4);
+      const ra = dirU(-1 + 0.15 * spd, -0.35 - sw + up + lift - low, 0.2 - 0.35 * tn - 0.2 * ln + hdR, 0.4);
+      const rf = dirU(-0.8, -0.5 - sw + up * 0.8 + lift - droop * 0.6 - low, 0.4 - 0.3 * tn + hdR, 0.4);
       if (fl > 0.01) {
         const f1 = Math.sin(t * 9) * 0.8, f2 = Math.cos(t * 7.3) * 0.8;
         mix3(la, dir(0.6 + f1 * 0.3, 1, -0.3 + f2), fl); mix3(lf, dir(0.5, 0.8 + f2 * 0.4, f1), fl);
         mix3(ra, dir(-0.6 + f2 * 0.3, 1, -0.3 - f1), fl); mix3(rf, dir(-0.5, 0.8 - f1 * 0.4, f2), fl);
       }
-      aim(B.L_Upperarm, B.L_Forearm, la); aim(B.L_Forearm, B.L_Hand, lf);
-      aim(B.R_Upperarm, B.R_Forearm, ra); aim(B.R_Forearm, B.R_Hand, rf);
+      /* 위팔은 조금 무겁게(느리게), 아래팔은 더 가볍게 흔들려 채찍처럼 늦게 따라옴 */
+      aim(B.L_Upperarm, B.L_Forearm, armSp('la', la, dt, 9, 0.6)); aim(B.L_Forearm, B.L_Hand, armSp('lf', lf, dt, 11, 0.45));
+      aim(B.R_Upperarm, B.R_Forearm, armSp('ra', ra, dt, 9, 0.6)); aim(B.R_Forearm, B.R_Hand, armSp('rf', rf, dt, 11, 0.45));
 
       const k = 1 - Math.exp(-dt * 16);
       for (const n of UPPER) { const b = B[n]; if (!b) continue; if (PREV[n]) b.quaternion.slerpQuaternions(PREV[n], b.quaternion, k); else PREV[n] = new THREE.Quaternion(); PREV[n].copy(b.quaternion); }

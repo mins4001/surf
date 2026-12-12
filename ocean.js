@@ -17,34 +17,52 @@ export const SWELL = [
   return { dx: w.dir[0] / n, dz: w.dir[1] / n, k, s: w.s, a: w.s / k, c: Math.sqrt(9.8 / k) };
 });
 
-/* 타는 파도: +z(해변) 쪽으로 밀려오고, +x 쪽으로 부서져 나간다(필). */
+/* 타는 파도: +z(해변) 쪽으로 밀려오고, +x 쪽으로 부서져 나간다(필). 7단계부터 한 판 = 끝나지 않는 파도 하나(RUN). */
 export const RIDE = {
   H: 3.6,         /* 최대 높이 m */
   wf: 3.6,        /* 앞면 폭(작을수록 가파름) */
   wb: 15,         /* 뒷면 폭 */
   speed: 6,       /* 밀려오는 속도 m/s */
-  peel: 6.5,      /* 부서짐이 옆으로 나가는 속도 m/s */
+  peel: 6.5,      /* 부서짐이 옆으로 나가는 속도 m/s (처음) */
+  peelUp: 1.5,    /* 오래 버틸수록 부서짐이 이만큼 빨라짐(rampT 초에 걸쳐) → 점점 어려워짐 */
+  rampT: 100,
+  peelUp2: 0.008, /* 그 뒤로도 초당 이만큼(m/s²)씩 계속 빨라짐 → 아무리 잘 타도 언젠가 끝남 */
+  surge: 1.1,     /* 가끔 부서짐이 확 빨라지는 구간 세기 m/s (sin² 모양, surgeT 초마다, surge0 초 뒤부터) */
+  surgeT: 15,
+  surge0: 12,
   peelBlend: 3,   /* 부서진 곳/안 부서진 곳 경계 폭 m */
   broken: 0.55,   /* 부서진 구간 높이 감소 비율 */
-  life: 24,       /* 파도 하나가 사는 시간 s */
-  gap: 4,         /* 다음 파도까지 쉬는 시간 s */
-  z0: -40,        /* 시작 마루 위치 */
-  x0: -30,        /* 시작 부서짐 위치 */
+  x0: -30, z0: -40, /* 첫 판 파도가 생기는 자리 */
   lip: 0.55,      /* 마루를 해변 쪽으로 밀어 앞면을 가파르게(말려 오는 느낌) — 기울기 < 1 이라 겹치지 않음 */
 };
+
+/* 한 판: 시작 시각·자리. startRun 으로 새 파도를 부르고, endRun(게임 오버) 뒤엔 파도가 2초쯤에 걸쳐 잦아든다 */
+export const RUN = { t0: 0, x0: RIDE.x0, z0: RIDE.z0, idx: 0, end: Infinity };
+export function startRun(t, x0 = RIDE.x0, z0 = RIDE.z0) { RUN.t0 = t; RUN.x0 = x0; RUN.z0 = z0; RUN.idx++; RUN.end = Infinity; }
+export function endRun(t) { RUN.end = t; }
+export const RUN_FADE = 2.2; /* 끝나고 이만큼 뒤 파도가 다 잦아듦 — 그 뒤에 다시 시작할 수 있음 */
+
+/* 시작 뒤 tr 초 동안 부서짐이 옆으로 나간 거리(빨라지는 몫·확 빨라지는 구간을 적분) */
+export function peelDist(tr) {
+  const R = RIDE, w = 2 * Math.PI / R.surgeT;
+  const ramp = tr < R.rampT ? R.peelUp * tr * tr / (2 * R.rampT) : R.peelUp * (tr - R.rampT / 2);
+  const ts = Math.max(0, tr - R.surge0), tl = Math.max(0, tr - R.rampT);
+  return R.peel * tr + ramp + 0.5 * R.peelUp2 * tl * tl + R.surge * (ts / 2 - Math.sin(w * ts) / (2 * w));
+}
+const peelAt = tr => RIDE.peel + RIDE.peelUp * Math.min(1, tr / RIDE.rampT) + RIDE.peelUp2 * Math.max(0, tr - RIDE.rampT) + RIDE.surge * Math.sin(Math.PI * Math.max(0, tr - RIDE.surge0) / RIDE.surgeT) ** 2;
+/* 지금 확 빨라지는 구간인지(0~1) — 화면 안내용 */
+export const surgeOf = lt => lt > RIDE.surge0 ? Math.sin(Math.PI * (lt - RIDE.surge0) / RIDE.surgeT) ** 2 : 0;
 
 /* 하늘 색(바다 비침·안개·하늘 돔이 같이 씀) */
 export const SKY = { top: '#3f93e6', hor: '#d6effc', sun: [0.35, 0.8, 0.45] };
 
 const sstep = (a, b, x) => { const u = Math.min(1, Math.max(0, (x - a) / (b - a))); return u * u * (3 - 2 * u); };
 
-/* 시간 t의 타는 파도 상태 */
+/* 시간 t의 타는 파도 상태 — 4초에 걸쳐 일어나고, 게임 오버 전까지 끝나지 않는다. 높이는 천천히 조금 오르내림 */
 export function rideState(t) {
-  const P = RIDE.life + RIDE.gap;
-  const idx = Math.floor(t / P);
-  const lt = t - idx * P;
-  const env = lt > RIDE.life ? 0 : sstep(0, 4, lt) * (1 - sstep(RIDE.life - 3, RIDE.life, lt));
-  return { idx, lt, A: RIDE.H * env, zc: RIDE.z0 + RIDE.speed * lt, xb: RIDE.x0 + RIDE.peel * lt, active: env > 0.01 };
+  const lt = t - RUN.t0, tr = Math.max(0, lt);
+  const env = sstep(0, 4, lt) * (t > RUN.end ? 1 - sstep(RUN.end + 0.4, RUN.end + RUN_FADE, t) : 1);
+  return { idx: RUN.idx, lt, A: RIDE.H * env * (1 + 0.08 * Math.sin(tr * 0.23)), zc: RUN.z0 + RIDE.speed * tr, xb: RUN.x0 + peelDist(tr), peel: peelAt(tr), active: env > 0.01 };
 }
 
 /* 원래 자리 (x0,z0)의 변위와 법선 — 셰이더 main과 같은 식 */
@@ -146,6 +164,10 @@ uniform vec3 uSkyHor;
 uniform vec3 uFoamCol;
 uniform vec3 uFog;
 uniform vec2 uFogRange;
+uniform float uToon;
+uniform sampler2D uRefl;
+uniform mat4 uReflM;
+uniform vec4 uReflP;  /* 선수 x, 거울면 높이, 선수 z, 켬 */
 varying vec3 vW;
 varying vec3 vN;
 varying float vFoam;
@@ -168,29 +190,56 @@ void main(){
   g += (vec2(vnoise(p * 1.3 + T * 0.25), vnoise(p * 1.3 + vec2(3.1, 1.7) - T * 0.2)) - 0.5) * 0.7;
   float rip = 0.2 * (1.0 - smoothstep(20.0, 80.0, dist));
   vec3 N = normalize(normalize(vN) + vec3(g.x, 0.0, g.y) * rip);
-  /* 바탕: 빛 받는 정도로 깊은 파랑 → 중간 → 밝은 하늘색 (부드럽게, 살짝 단을 남김) */
+  /* 카툰(b7): 빛·두께·비침을 몇 단으로 딱 끊는다. 경계만 화면에서 1px 남짓 부드럽게(fwidth) — 멀리서 지글거리지 않게 */
   float l = dot(N, uSun) * 0.5 + 0.5;
-  vec3 base = mix(uDeep, uMid, smoothstep(0.38, 0.72, l));
-  base = mix(base, uLight, smoothstep(0.8, 0.93, l) * 0.55);
-  /* 큰 파도 앞면: 아래는 진하고, 위로 갈수록 얇은 물에 햇빛이 비쳐 청록으로 */
+  float e = max(fwidth(l), 0.004);
+  #define BAND(a, x) mix(smoothstep(a - 0.12, a + 0.12, x), smoothstep(a - e, a + e, x), uToon)
+  vec3 base = mix(uDeep, uMid, BAND(0.55, l));
+  base = mix(base, uLight, BAND(0.86, l) * 0.55);
+  /* 큰 파도 앞면: 아래는 진하고, 위로 갈수록 얇은 물에 햇빛이 비쳐 청록 — 카툰에선 세 띠(진함·중간·청록)와 마루 밑 밝은 띠 */
   float hr = vH / max(uRideA, 0.01), face = step(0.15, vH);
-  base = mix(base, mix(uDeep, uMid, smoothstep(0.0, 0.45, hr)), face * 0.55);
-  base = mix(base, uSSS, smoothstep(0.42, 0.95, hr) * face * 0.75);
-  /* 하늘 비침: 비스듬히 볼수록 하늘이 많이 비침(프레넬) */
+  float he = max(fwidth(hr), 0.004);
+  float hb = mix(smoothstep(0.0, 0.45, hr), smoothstep(0.22 - he, 0.22 + he, hr) * 0.6 + smoothstep(0.45 - he, 0.45 + he, hr) * 0.4, uToon);
+  base = mix(base, mix(uDeep, uMid, hb), face * 0.6);
+  float ss = mix(smoothstep(0.42, 0.95, hr), smoothstep(0.6 - he, 0.6 + he, hr), uToon);
+  base = mix(base, uSSS, ss * face * 0.75);
+  base = mix(base, mix(uSSS, vec3(1.0), 0.35), smoothstep(0.84 - he, 0.84 + he, hr) * face * 0.5 * uToon);
+  /* 하늘 비침: 비스듬히 볼수록 하늘이 많이 비침(프레넬) — 카툰에선 세 단 */
   vec3 Rf = reflect(-V, N);
   vec3 sky = mix(uSkyHor, uSkyTop, smoothstep(0.0, 0.55, Rf.y));
   float F = 0.04 + 0.96 * pow(1.0 - max(dot(N, V), 0.0), 5.0);
-  vec3 col = mix(base, sky, clamp(F, 0.0, 0.7));
+  float Ft = 0.08 + 0.22 * step(0.12, F) + 0.3 * step(0.35, F);
+  vec3 col = mix(base, sky, mix(clamp(F, 0.0, 0.7), Ft, uToon));
+  /* 카툰 물결 무늬: 흐르는 노이즈로 휜 밝은 곡선 조각 — 가까운 물에만, 큰 파도 앞면에선 물결 따라 길게 */
+  float wv = sin(dot(p, vec2(0.42, 0.91)) * 2.6 + vnoise(p * 0.55 + T * 0.12) * 7.0 - T * 1.3);
+  float we = max(fwidth(wv), 0.02);
+  float streak = smoothstep(0.9 - we, 0.9 + we, wv) * step(0.52, vnoise(p * 0.8 + vec2(T * 0.18, -T * 0.1))) * (1.0 - smoothstep(12.0, 50.0, dist));
+  col = mix(col, mix(uLight, vec3(1.0), 0.55), streak * 0.6 * uToon);
   /* 햇빛 반짝임: 해 쪽 반사는 딱 끊긴 흰 점, 가까운 물엔 잔물결 꼭대기에서 반짝이는 점 */
   float spec = pow(max(dot(Rf, uSun), 0.0), 90.0);
   float sp2 = vnoise(p * 4.5 + T * vec2(1.3, -0.9)) * vnoise(p * 2.2 - T * 0.7);
   float glint = max(step(0.5, spec), smoothstep(0.5, 0.56, sp2) * (1.0 - smoothstep(8.0, 40.0, dist)) * 0.8);
   col = mix(col, vec3(1.0), glint * (1.0 - vFoam));
-  /* 거품 */
+  /* 선수 물 비침: 거울 카메라 그림을 물결 법선만큼 흔들어 읽음. 선수 둘레 7m 안, 거품 위엔 안 비침, 살짝 물빛을 입힘 */
+  if (uReflP.w > 0.5) {
+    float rd = length(vW.xz - uReflP.xz), fade = 1.0 - smoothstep(3.0, 7.0, rd);
+    if (fade > 0.0) {
+      vec4 pr = uReflM * vec4(vW.x + N.x * 0.45, uReflP.y, vW.z + N.z * 0.45, 1.0);
+      if (pr.w > 0.0) {
+        vec4 rc = texture2D(uRefl, pr.xy / pr.w);
+        float ra = rc.a * fade * (1.0 - smoothstep(0.05, 0.4, vFoam)) * mix(clamp(0.3 + F, 0.0, 0.7), 0.55, uToon);
+        col = mix(col, rc.rgb * vec3(0.62, 0.8, 0.92), ra);
+      }
+    }
+  }
+  /* 거품: 딱 끊긴 흰 무늬 + 바깥에 하늘색 테두리 한 줄(카툰) */
   float nz = vnoise(vW.xz * 0.55 + vec2(T * 0.3, T * 0.7)) * 0.6 + vnoise(vW.xz * 1.7) * 0.4;
-  float foam = step(0.62 - vFoam * 0.55, nz) * step(0.08, vFoam);
+  float th = 0.62 - vFoam * 0.55, on = step(0.08, vFoam);
+  float foam = step(th, nz) * on;
+  float rim = step(th - 0.07, nz) * on * (1.0 - foam) * uToon;
   foam = max(foam, step(0.5, vLip));
   vec3 fc = mix(uFoamCol * vec3(0.8, 0.9, 0.98), uFoamCol, smoothstep(0.4, 0.6, dot(normalize(vN), uSun) * 0.5 + 0.5));
+  col = mix(col, mix(col, uLight * 1.25, 0.7), rim);
   col = mix(col, fc, foam);
   col = mix(col, uFog, smoothstep(uFogRange.x, uFogRange.y, dist));
   gl_FragColor = vec4(col, 1.0);
@@ -232,6 +281,10 @@ export function createOcean({ mobile }) {
     uFoamCol: { value: new THREE.Color('#ffffff') },
     uFog: { value: new THREE.Color(SKY.hor) },
     uFogRange: { value: new THREE.Vector2(80, 240) },
+    uToon: { value: /[?&]toon=0/.test(location.search) ? 0 : 1 }, /* ?toon=0 : 시험용 — b6 부드러운 바다로 비교 */
+    uRefl: { value: null },
+    uReflM: { value: new THREE.Matrix4() },
+    uReflP: { value: new THREE.Vector4() },
   };
   const mat = new THREE.ShaderMaterial({ uniforms, vertexShader: VERT, fragmentShader: FRAG });
   const ringMat = mat.clone();

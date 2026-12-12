@@ -1,18 +1,19 @@
-/* fx.js — 보드 뒤 물살: ① 물보라 입자(꼬리에서 뒤로, 카빙 때 레일 바깥으로 크게, 착지·넘어짐 땐 한꺼번에)
+/* fx.js — 보드 물살: ① 물보라 입자(꼬리에서 뒤로, 노즈·레일에서 옆으로, 카빙 때 바깥 레일로 부채꼴, 고운 물안개, 착지·넘어짐·펌핑 땐 한꺼번에)
+   ③ 물 위에 뜬 거품 덩이(b7) — 꼬리·양 레일·노즈 둘레에 생겨 물결 높이를 따라 떠다니며 퍼지고, 가운데부터 구멍이 나며 터져 사라짐
    ② 물 위에 남는 하얀 V자 자국(웨이크) — 지나간 자리(월드 좌표)를 띠로 이어 물 높이에 붙이고 시간이 지나면 넓어지며 사라짐.
    입자 수·띠 점 수는 처음부터 상한(모바일 더 적게), 나갈 때 dispose. */
 import * as THREE from 'three';
-import { waterAt } from './ocean.js?v=5';
+import { waterAt } from './ocean.js?v=7';
 
 export function createWake(scene, { mobile }) {
   /* ===== ① 물보라 ===== */
-  const N = mobile ? 240 : 400;
+  const N = mobile ? 380 : 640;
   const pos = new Float32Array(N * 3), vel = new Float32Array(N * 3), life = new Float32Array(N), age = new Float32Array(N).fill(1e9), size = new Float32Array(N), floor = new Float32Array(N);
   const ratio = new Float32Array(N).fill(1);
   const pg = new THREE.BufferGeometry();
   pg.setAttribute('position', new THREE.BufferAttribute(pos, 3).setUsage(THREE.DynamicDrawUsage));
   pg.setAttribute('aR', new THREE.BufferAttribute(ratio, 1).setUsage(THREE.DynamicDrawUsage));
-  pg.setAttribute('aS', new THREE.BufferAttribute(size, 1));
+  pg.setAttribute('aS', new THREE.BufferAttribute(size, 1).setUsage(THREE.DynamicDrawUsage)); /* 내보낼 때마다 바뀜 — b6 은 needsUpdate 가 빠져 크기 0 으로 안 보이던 입자가 많았음 */
   const pm = new THREE.ShaderMaterial({
     uniforms: { uScale: { value: 400 } },
     transparent: true, depthWrite: false,
@@ -42,6 +43,47 @@ export function createWake(scene, { mobile }) {
   }
   const rnd = (a, b) => a + Math.random() * (b - a);
 
+  /* ===== ③ 물 위 거품 덩이 ===== */
+  const FN = mobile ? 220 : 360;
+  const fpos = new Float32Array(FN * 3), fvel = new Float32Array(FN * 2), flife = new Float32Array(FN), fage = new Float32Array(FN).fill(1e9);
+  const fsize = new Float32Array(FN), fr = new Float32Array(FN).fill(1), fseed = new Float32Array(FN).map(() => Math.random());
+  const fg = new THREE.BufferGeometry();
+  fg.setAttribute('position', new THREE.BufferAttribute(fpos, 3).setUsage(THREE.DynamicDrawUsage));
+  fg.setAttribute('aR', new THREE.BufferAttribute(fr, 1).setUsage(THREE.DynamicDrawUsage));
+  fg.setAttribute('aS', new THREE.BufferAttribute(fsize, 1).setUsage(THREE.DynamicDrawUsage));
+  fg.setAttribute('aD', new THREE.BufferAttribute(fseed, 1));
+  const fm = new THREE.ShaderMaterial({
+    uniforms: { uScale: { value: 400 }, uFlat: { value: 0.4 } },
+    transparent: true, depthWrite: false,
+    vertexShader: /* glsl */`
+      attribute float aR; attribute float aS; attribute float aD; uniform float uScale; varying float vR; varying float vD;
+      void main(){ vR = aR; vD = aD; vec4 mv = modelViewMatrix * vec4(position, 1.0);
+        gl_PointSize = aR >= 1.0 ? 0.0 : aS * (0.7 + aR * 0.9) * uScale / -mv.z;
+        gl_Position = projectionMatrix * mv; }`,
+    /* 물에 누운 납작한 덩이(카메라 높이만큼 세로로 눌러 그림). 가장자리는 울퉁불퉁, 하늘색 테두리, 늙을수록 가운데부터 구멍 */
+    fragmentShader: /* glsl */`
+      uniform float uFlat; varying float vR; varying float vD;
+      void main(){ vec2 q = gl_PointCoord * 2.0 - 1.0; q.y /= uFlat; float d = length(q); if (d > 1.0) discard;
+        float an = atan(q.y, q.x);
+        float edge = 0.8 + 0.12 * sin(an * 5.0 + vD * 20.0) + 0.07 * sin(an * 9.0 + vD * 7.0);
+        float hole = vR * 0.9 * (0.8 + 0.2 * sin(an * 4.0 + vD * 13.0));
+        if (d > edge || d < hole) discard;
+        float rim = smoothstep(edge - 0.2, edge - 0.06, d) + (1.0 - smoothstep(hole, hole + 0.1, d)) * step(0.01, vR);
+        vec3 c = mix(vec3(1.0), vec3(0.68, 0.88, 1.0), min(1.0, rim) * 0.85);
+        gl_FragColor = vec4(c, (1.0 - vR * vR) * 0.95);
+        #include <colorspace_fragment>
+      }`,
+  });
+  const foamPts = new THREE.Points(fg, fm);
+  foamPts.frustumCulled = false; foamPts.renderOrder = 2.5;
+  scene.add(foamPts);
+  let fhead = 0;
+  function foam(x, z, vx, vz, lf, sz) {
+    const i = fhead; fhead = (fhead + 1) % FN;
+    fpos[i * 3] = x; fpos[i * 3 + 2] = z; fvel[i * 2] = vx; fvel[i * 2 + 1] = vz; flife[i] = lf; fage[i] = 0; fsize[i] = sz;
+  }
+  const wf = {};
+
   /* ===== ② 웨이크 띠 ===== */
   const M = mobile ? 40 : 56, MAXAGE = 2.6;
   const tx = new Float32Array(M), tz = new Float32Array(M), tage = new Float32Array(M).fill(1e9), tw = new Float32Array(M);
@@ -65,11 +107,19 @@ export function createWake(scene, { mobile }) {
       float hash(vec2 p){ return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
       float vn(vec2 p){ vec2 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 * f);
         return mix(mix(hash(i), hash(i + vec2(1, 0)), f.x), mix(hash(i + vec2(0, 1)), hash(i + vec2(1, 1)), f.x), f.y); }
+      /* 거품 레이스: 칸(보로노이) 경계만 남겨 그물처럼 — 늙을수록 그물이 가늘어지며 끊김 */
+      vec2 h2(vec2 p){ return fract(sin(vec2(dot(p, vec2(127.1, 311.7)), dot(p, vec2(269.5, 183.3)))) * 43758.5453); }
+      float cell(vec2 p){ vec2 i = floor(p), f = fract(p); float m1 = 9.0, m2 = 9.0;
+        for (int y = -1; y <= 1; y++) for (int x = -1; x <= 1; x++) { vec2 g = vec2(float(x), float(y)), r = g + h2(i + g) - f; float d = dot(r, r);
+          if (d < m1) { m2 = m1; m1 = d; } else if (d < m2) m2 = d; }
+        return sqrt(m2) - sqrt(m1); }
       void main(){ if (vW.y >= 1.0) discard;
         float ac = abs(vW.x), edge = smoothstep(0.55, 0.92, ac) * (1.0 - smoothstep(0.96, 1.0, ac));
         float n = vn(vP.xz * 2.3 + uTime * 0.4) * 0.65 + vn(vP.xz * 6.0) * 0.35;
         float core = (1.0 - smoothstep(0.0, 0.5, ac)) * 0.55 * (1.0 - vW.y);
         float a = max(edge, core) * step(0.38 + vW.y * 0.35, n) * (1.0 - vW.y) * smoothstep(0.0, 0.06, vW.y + 0.02);
+        float lace = 1.0 - step(0.06 + 0.22 * (1.0 - vW.y) * n, cell(vP.xz * 3.2));
+        a = max(a, lace * (1.0 - smoothstep(0.1, 1.0, ac)) * (1.0 - vW.y) * 0.85 * smoothstep(0.0, 0.06, vW.y + 0.02));
         if (a < 0.02) discard;
         gl_FragColor = vec4(mix(vec3(1.0), vec3(0.8, 0.94, 1.0), vW.y), a * 0.9);
         #include <colorspace_fragment>
@@ -87,25 +137,42 @@ export function createWake(scene, { mobile }) {
       const riding = S.mode === 'ride' && !S.air;
       const hx = Math.cos(S.th), hz = Math.sin(S.th), sx = -hz, sz = hx; /* 노즈 · 가슴 쪽 */
       const bx = board.position.x, by = board.position.y, bz = board.position.z;
-      /* 물보라 내기 */
+      /* 물보라 내기 — 빈도는 프레임 간격에 비례(fps 가 달라도 양이 같게) */
+      const many = (n, f) => { const c = Math.floor(n) + (Math.random() < n % 1 ? 1 : 0); for (let k = 0; k < c; k++) f(); }; /* 소수 몫은 확률로 */
+      const q = mobile ? 0.65 : 1;
       if (riding) {
-        const sp = S.s, nT = sp * dt * (mobile ? 5 : 8); /* 꼬리: 속도만큼 */
-        for (let k = 0; k < nT || (k === 0 && Math.random() < nT); k++) {
-          const side = rnd(-0.22, 0.22);
+        const sp = S.s;
+        /* 꼬리: 뒤로 튀는 물보라 + 고운 물안개 */
+        many(sp * dt * 8 * q, () => { const side = rnd(-0.22, 0.22);
           emit(bx - hx * 0.9 + sx * side, by - 0.02, bz - hz * 0.9 + sz * side,
-            -hx * sp * rnd(0.05, 0.25) + sx * side * 3, rnd(0.6, 1.6) + sp * 0.08, -hz * sp * rnd(0.05, 0.25) + sz * side * 3, rnd(0.35, 0.7), rnd(0.07, 0.15));
-        }
-        /* 카빙: 도는 바깥쪽 레일에서 부채꼴로 크게 */
-        const out = latA > 0 ? -1 : 1, ka = Math.min(1, Math.abs(latA) / 10), nC = ka * dt * (mobile ? 70 : 110);
-        for (let k = 0; k < nC; k++) {
-          const along = rnd(-0.7, 0.1), sw = rnd(2, 4.5) * ka + 1;
+            -hx * sp * rnd(0.05, 0.25) + sx * side * 3, rnd(0.6, 1.6) + sp * 0.08, -hz * sp * rnd(0.05, 0.25) + sz * side * 3, rnd(0.35, 0.7), rnd(0.06, 0.14)); });
+        many(sp * dt * 10 * q, () => { const side = rnd(-0.3, 0.3);
+          emit(bx - hx * 0.95 + sx * side, by + 0.02, bz - hz * 0.95 + sz * side,
+            -hx * sp * rnd(0.1, 0.35) + sx * side * 4, rnd(0.8, 2.2), -hz * sp * rnd(0.1, 0.35) + sz * side * 4, rnd(0.25, 0.45), rnd(0.025, 0.05)); });
+        /* 노즈·레일: 빠를수록 앞쪽 양옆으로 갈라지는 낮은 물보라 */
+        if (sp > 5) many((sp - 5) * dt * 7 * q, () => { const o = Math.random() < 0.5 ? -1 : 1, al = rnd(0.2, 0.75);
+          emit(bx + hx * al + sx * o * 0.22, by - 0.03, bz + hz * al + sz * o * 0.22,
+            sx * o * rnd(0.8, 2) + hx * sp * 0.15, rnd(0.5, 1.3), sz * o * rnd(0.8, 2) + hz * sp * 0.15, rnd(0.25, 0.45), rnd(0.03, 0.07)); });
+        /* 카빙: 도는 바깥쪽 레일에서 부채꼴로 크게(큰 덩이 + 작은 물방울 섞어서) */
+        const out = latA > 0 ? -1 : 1, ka = Math.min(1, Math.abs(latA) / 10);
+        many(ka * dt * 120 * q, () => { const along = rnd(-0.75, 0.15), sw = rnd(2, 4.5) * ka + 1, big = Math.random() < 0.3;
           emit(bx + hx * along + sx * out * 0.3, by, bz + hz * along + sz * out * 0.3,
-            sx * out * sw - hx * rnd(0.5, 2), rnd(1.8, 3.6) * (0.5 + ka), sz * out * sw - hz * rnd(0.5, 2), rnd(0.5, 0.9), rnd(0.12, 0.26));
-        }
+            sx * out * sw - hx * rnd(0.5, 2), rnd(1.8, 3.8) * (0.5 + ka), sz * out * sw - hz * rnd(0.5, 2), rnd(0.45, 0.9), big ? rnd(0.14, 0.26) : rnd(0.04, 0.1)); });
+
+        /* 물 위 거품: 꼬리 뒤 소용돌이, 양 레일을 따라 바깥으로 밀려남, 카빙 바깥 레일에 진하게, 노즈 앞 작은 거품 */
+        many(sp * dt * 6 * q, () => { const side = rnd(-0.3, 0.3);
+          foam(bx - hx * rnd(0.8, 1.1) + sx * side, bz - hz * rnd(0.8, 1.1) + sz * side, -hx * rnd(0.2, 0.8) + sx * side * 1.5, -hz * rnd(0.2, 0.8) + sz * side * 1.5, rnd(1.2, 2.4), rnd(0.12, 0.28)); });
+        many(sp * dt * 5 * q, () => { const o = Math.random() < 0.5 ? -1 : 1, al = rnd(-0.85, 0.6);
+          foam(bx + hx * al + sx * o * 0.3, bz + hz * al + sz * o * 0.3, sx * o * rnd(0.3, 0.9), sz * o * rnd(0.3, 0.9), rnd(0.9, 1.8), rnd(0.08, 0.18)); });
+        many(ka * dt * 45 * q, () => { const al = rnd(-0.8, 0.3);
+          foam(bx + hx * al + sx * out * 0.35, bz + hz * al + sz * out * 0.35, sx * out * rnd(0.6, 1.6), sz * out * rnd(0.6, 1.6), rnd(1.2, 2.2), rnd(0.15, 0.32)); });
+        if (sp > 4) many(dt * 9 * q, () => foam(bx + hx * 1.0 + sx * rnd(-0.15, 0.15), bz + hz * 1.0 + sz * rnd(-0.15, 0.15), sx * rnd(-0.5, 0.5), sz * rnd(-0.5, 0.5), rnd(0.6, 1.1), rnd(0.06, 0.12)));
+        /* 펌핑: 보드가 물을 누르며 짧게 터짐 */
+        if (S.pumpT < dt * 1.5) for (let k = 0; k < 14; k++) { const a = rnd(0, 6.283); emit(bx + Math.cos(a) * 0.4, by, bz + Math.sin(a) * 0.4, Math.cos(a) * rnd(0.8, 2), rnd(1, 2.2), Math.sin(a) * rnd(0.8, 2), rnd(0.3, 0.55), rnd(0.05, 0.12)); foam(bx + Math.cos(a) * 0.5, bz + Math.sin(a) * 0.5, Math.cos(a) * 0.7, Math.sin(a) * 0.7, rnd(0.8, 1.4), rnd(0.1, 0.2)); }
       }
-      /* 착지·넘어짐: 한꺼번에 */
-      if (lastAir && !S.air && S.mode === 'ride') for (let k = 0; k < 40; k++) { const a = rnd(0, 6.283), v = rnd(1, 3.5); emit(bx, by, bz, Math.cos(a) * v, rnd(1.5, 3.5), Math.sin(a) * v, rnd(0.4, 0.8), rnd(0.1, 0.22)); }
-      if (S.mode === 'fall' && lastMode !== 'fall') for (let k = 0; k < 80; k++) { const a = rnd(0, 6.283), v = rnd(1, 4.5); emit(bx + rnd(-0.5, 0.5), by, bz + rnd(-0.5, 0.5), Math.cos(a) * v, rnd(2, 5.5), Math.sin(a) * v, rnd(0.6, 1.1), rnd(0.15, 0.32)); }
+      /* 착지·넘어짐: 한꺼번에(물보라 + 둘레로 퍼지는 거품 고리) */
+      if (lastAir && !S.air && S.mode === 'ride') for (let k = 0; k < 40; k++) { const a = rnd(0, 6.283), v = rnd(1, 3.5); emit(bx, by, bz, Math.cos(a) * v, rnd(1.5, 3.5), Math.sin(a) * v, rnd(0.4, 0.8), rnd(0.05, 0.2)); foam(bx + Math.cos(a) * 0.5, bz + Math.sin(a) * 0.5, Math.cos(a) * v * 0.5, Math.sin(a) * v * 0.5, rnd(1, 2), rnd(0.12, 0.28)); }
+      if (S.mode === 'fall' && lastMode !== 'fall') for (let k = 0; k < 80; k++) { const a = rnd(0, 6.283), v = rnd(1, 4.5); emit(bx + rnd(-0.5, 0.5), by, bz + rnd(-0.5, 0.5), Math.cos(a) * v, rnd(2, 5.5), Math.sin(a) * v, rnd(0.6, 1.1), rnd(0.06, 0.32)); if (k % 2) foam(bx + Math.cos(a) * rnd(0.3, 1), bz + Math.sin(a) * rnd(0.3, 1), Math.cos(a) * v * 0.4, Math.sin(a) * v * 0.4, rnd(1.5, 2.8), rnd(0.18, 0.38)); }
       lastAir = S.air; lastMode = S.mode;
 
       /* 물보라 움직이기: 중력·공기 저항, 처음 높이 아래로 떨어지면 끝 */
@@ -118,8 +185,20 @@ export function createWake(scene, { mobile }) {
         if (pos[i * 3 + 1] < floor[i] && vel[i * 3 + 1] < 0) age[i] = life[i];
         ratio[i] = Math.min(1, age[i] / life[i]);
       }
-      pg.attributes.position.needsUpdate = true; pg.attributes.aR.needsUpdate = true;
-      if (camera) pm.uniforms.uScale.value = pxH * 0.5 / Math.tan(camera.fov * Math.PI / 360); /* 크기(m) → 화면 px */
+      pg.attributes.position.needsUpdate = true; pg.attributes.aR.needsUpdate = true; pg.attributes.aS.needsUpdate = true;
+      if (camera) pm.uniforms.uScale.value = fm.uniforms.uScale.value = pxH * 0.5 / Math.tan(camera.fov * Math.PI / 360); /* 크기(m) → 화면 px */
+
+      /* 거품 덩이: 물결 높이를 따라 뜨고, 처음 밀린 힘이 줄며 천천히 퍼짐 */
+      const fdrag = Math.exp(-dt * 1.6);
+      for (let i = 0; i < FN; i++) {
+        if (fage[i] >= flife[i]) { fr[i] = 1; continue; }
+        fage[i] += dt; fvel[i * 2] *= fdrag; fvel[i * 2 + 1] *= fdrag;
+        fpos[i * 3] += fvel[i * 2] * dt; fpos[i * 3 + 2] += fvel[i * 2 + 1] * dt;
+        waterAt(fpos[i * 3], fpos[i * 3 + 2], t, r, wf); fpos[i * 3 + 1] = wf.y + 0.035;
+        fr[i] = Math.min(1, fage[i] / flife[i]);
+      }
+      fg.attributes.position.needsUpdate = true; fg.attributes.aR.needsUpdate = true; fg.attributes.aS.needsUpdate = true;
+      if (camera) { const dy = camera.position.y - by, dd = Math.hypot(camera.position.x - bx, dy, camera.position.z - bz) || 1; fm.uniforms.uFlat.value = Math.max(0.28, Math.min(1, dy / dd)); }
 
       /* 웨이크: 꼬리 자리를 일정 간격마다 남긴다(타는 중일 때만) */
       for (let i = 0; i < M; i++) tage[i] += dt;
@@ -150,8 +229,8 @@ export function createWake(scene, { mobile }) {
       wm.uniforms.uTime.value = t;
     },
     dispose() {
-      scene.remove(points, wake);
-      pg.dispose(); pm.dispose(); wg.dispose(); wm.dispose();
+      scene.remove(points, wake, foamPts);
+      pg.dispose(); pm.dispose(); wg.dispose(); wm.dispose(); fg.dispose(); fm.dispose();
     },
   };
 }

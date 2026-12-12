@@ -1,8 +1,10 @@
-/* play.js — 4단계: 조작(좌우 끌기·두 번 톡·위로 쓸기) + 파도 위 움직임(속도·펌핑·점프) + 넘어짐.
+/* play.js — 조작(좌우 끌기·두 번 톡·위로 쓸기) + 파도 위 움직임(속도·펌핑·점프) + 게임 오버.
+   b7: 한 판 = 끝나지 않는 파도 하나. 거품에 먹히거나·착지에 실패하거나·마루 뒤로 넘어가면 게임 오버, 버틴 초가 점수(최고 기록은 폰에 저장).
+   부서짐은 오래 버틸수록 빨라지고 가끔 확 빨라지는 구간이 온다(ocean.js peelAt).
    파도 좌표로 계산한다: u = 부서지는 곳(xb)에서 옆(+x)으로 앞선 거리, v = 마루(zc)에서 해변 쪽(+z)으로 내려온 거리.
    이 좌표에서 파도 면은 거의 멈춰 있으므로 선수는 u·v·속도 s·진행 각 th(0 = 파도와 나란히, + = 해변 쪽으로 내려감)만 가진다.
    핵심 고리: 가만히 있으면 앞면 아래로 미끄러져 내려가 느려지고 → 부서지는 곳에 따라잡혀 넘어진다. 위로 올라가면 속도를 잃고, 내려가면 얻는다. */
-import { rideState, waterAt, RIDE } from './ocean.js?v=5';
+import { rideState, waterAt, RIDE, RUN, startRun, endRun, peelDist, RUN_FADE } from './ocean.js?v=7';
 
 const G = 9.8;
 export const TUNE = {
@@ -34,13 +36,16 @@ export function faceSlope(v, A) {
 const pocketOf = u => u < 8 ? 1 : Math.max(0.35, 1 - (u - 8) / 20);
 
 export function createPlay({ stage, bot, steerSign = 1 }) { /* steerSign: 화면 오른쪽으로 끌 때 해변 쪽(+1)인지 마루 쪽(-1)인지 — 카메라 방향에 따라 */
-  const T = TUNE, P = RIDE.life + RIDE.gap;
+  const T = TUNE;
+  let bestT = 0; try { bestT = +localStorage.getItem('surf.bestT') || 0; } catch (_) { }
   const S = {
-    mode: 'wait',   /* wait 파도 기다림 · ride 타는 중 · fall 넘어짐 · done 끝까지 탐 · over 파도 넘어감 */
+    mode: 'wait',   /* wait 파도 기다림 · ride 타는 중 · fall 넘어짐(게임 오버) · over 파도를 놓침(게임 오버) */
     idx: -1, u: 0, v: 0, th: 0, dth: 0, s: 0, steer: 0, x: 0, z: 0, y: 0, vy: 0, air: false,
     pumpT: 9, endT: 0, why: '', pocket: 0, slope: 0, rideT: 0, rides: 0, best: 0, jumps: 0, pumps: 0,
+    bestT, newBest: false, peel: RIDE.peel,
   };
-  let skip = false, pumpLog = [];
+  let again = false, started = false, pumpLog = [];
+  const isOver = () => S.mode === 'fall' || S.mode === 'over';
   const w = {};
 
   /* ===== 입력: 누른 자리에서 좌우로 끈 거리 = 방향, 짧게 두 번 = 펌핑, 빠르게 위로 = 점프 ===== */
@@ -59,7 +64,7 @@ export function createPlay({ stage, bot, steerSign = 1 }) { /* steerSign: 화면
     S.air = true; S.vy = big ? T.jumpV + 0.15 * S.s : T.hopV; S.y = S.wy; S.jumps++;
   };
   const tap = () => {
-    if (S.mode === 'fall' || S.mode === 'done' || S.mode === 'over') { if (S.endT > 0.8) skip = true; return; }
+    if (isOver()) { if (S.endT > RUN_FADE) again = true; return; } /* 파도가 다 잦아든 뒤 톡 = 다시 시작 */
     const tn = now();
     if (tn - lastTap < 0.32) { doPump(); lastTap = -9; } else lastTap = tn;
   };
@@ -97,36 +102,44 @@ export function createPlay({ stage, bot, steerSign = 1 }) { /* steerSign: 화면
   let botT = 0;
   function botDrive(dt) {
     botT += dt;
-    if (S.mode !== 'ride') { if (S.endT > 1.5) skip = true; return; }
+    if (S.mode !== 'ride') { if (S.endT > RUN_FADE + 0.5) again = true; return; }
     const goUp = bot === 'jump' && S.rideT > 4 && S.jumps === 0; /* 점프 시험: 마루 쪽으로 올라가 뜀 */
     S.steer = clamp(((goUp ? 0.2 : 0.5) * RIDE.wf - S.v) * (goUp ? 3 : 0.9), -1, 1);
     if (S.s < 8.5 && botT > 0.6) { botT = 0; doPump(); }
     if (goUp && S.v < RIDE.wf * 0.4) doJump();
   }
 
-  function fall(why) { S.mode = 'fall'; S.why = why; S.endT = 0; S.air = false; S.steer = 0; }
-  function end(mode) { S.mode = mode; S.endT = 0; S.steer = 0; S.air = false; }
+  /* 게임 오버: 기록 저장, 파도는 잦아들기 시작 */
+  function end(mode, why, t) {
+    S.mode = mode; S.why = why; S.endT = 0; S.air = false; S.steer = 0;
+    S.newBest = S.rideT > S.bestT + 0.05;
+    if (S.newBest) { S.bestT = S.rideT; try { localStorage.setItem('surf.bestT', S.rideT.toFixed(2)); } catch (_) { } }
+    endRun(t);
+  }
+  const fall = (why, t) => end('fall', why, t);
 
   return {
     S,
-    /* 한 프레임: 바뀐 시각을 돌려준다(넘어진 뒤 톡 → 다음 파도 시작으로 건너뜀) */
+    /* 한 프레임. 다시 시작하면 선수가 떠 있는 자리 뒤쪽에서 새 파도가 오게 한다(순간이동 없음) */
     step(dt, t) {
-      if (skip) { skip = false; t = (Math.floor(t / P) + 1) * P; }
+      if (!started) { started = true; startRun(t); }
+      if (again) { again = false; startRun(t, S.x - peelDist(T.take) - 5, S.z - RIDE.speed * T.take - RIDE.wf * 0.45); }
       const r = rideState(t);
+      S.peel = r.peel;
       if (r.idx !== S.idx) { S.idx = r.idx; S.mode = 'wait'; S.air = false; S.th = 0; S.s = 0; S.rideT = 0; S.endT = 0; }
       if (bot) botDrive(dt);
       S.pumpT += dt;
 
       if (S.mode === 'wait') {
         /* 파도가 take 초에 올 자리에 떠서 기다린다 → 그 시각이 되면 그 자리에서 바로 올라탐 */
-        S.x = RIDE.x0 + RIDE.peel * T.take + 5; S.z = RIDE.z0 + RIDE.speed * T.take + RIDE.wf * 0.45;
+        S.x = RUN.x0 + peelDist(T.take) + 5; S.z = RUN.z0 + RIDE.speed * T.take + RIDE.wf * 0.45;
         S.u = S.x - r.xb; S.v = S.z - r.zc;
         waterAt(S.x, S.z, t, r, w); S.wy = w.y;
-        if (r.active && r.lt >= T.take) { S.mode = 'ride'; S.s = 7; S.th = 0.15; S.rideT = 0; S.rides++; }
+        if (r.active && r.lt >= T.take) { S.mode = 'ride'; S.s = 7; S.th = 0.15; S.rideT = 0; S.rides++; S.newBest = false; S.why = ''; }
         return t;
       }
       if (S.mode !== 'ride') {
-        /* 넘어짐·끝: 물 위 그 자리(거품에 해변 쪽으로 조금 밀림) */
+        /* 게임 오버: 물 위 그 자리(거품에 해변 쪽으로 조금 밀림) */
         S.endT += dt;
         if (S.mode === 'fall') S.z += 3.5 * Math.exp(-S.endT * 1.5) * dt;
         waterAt(S.x, S.z, t, r, w); S.wy = w.y;
@@ -145,25 +158,24 @@ export function createPlay({ stage, bot, steerSign = 1 }) { /* steerSign: 화면
         const g = G * sl * sn;
         acc += g > 0 ? g : g * T.up;
         S.s = clamp(S.s + acc * dt, 0, T.sMax);
-        S.u += (S.s * cs - RIDE.peel) * dt;
+        S.u += (S.s * cs - r.peel) * dt;
         S.v += (S.s * sn * T.cross + T.slide * Math.max(0, sl)) * dt;
       } else {
         S.vy -= G * dt; S.y += S.vy * dt;
-        S.u += (S.s * cs - RIDE.peel) * dt;
+        S.u += (S.s * cs - r.peel) * dt;
         S.v += (S.s * sn * T.cross * 0.4 + T.lipPush) * dt;
       }
       S.x = r.xb + S.u; S.z = r.zc + S.v;
       waterAt(S.x, S.z, t, r, w); S.wy = w.y;
       if (S.air && S.vy < 0 && S.y <= w.y) {
         S.air = false;
-        if (Math.abs(S.th) > 0.8) { fall('착지 실패'); return t; }
+        if (Math.abs(S.th) > 0.8) { fall('착지 실패', t); return t; }
         S.s *= 0.92;
       }
       S.best = Math.max(S.best, S.s);
 
-      if (S.u < T.catchU) fall('거품에 먹혔어요');
-      else if (!S.air && S.v < T.overV) end('over');
-      else if (!S.air && r.lt > RIDE.life * 0.5 && r.A < RIDE.H * 0.45) end('done'); /* 파도가 잦아듦 = 끝까지 탐 */
+      if (S.u < T.catchU) fall('거품에 먹혔어요', t);
+      else if (!S.air && S.v < T.overV) end('over', '파도를 놓쳤어요', t);
       return t;
     },
     dispose() {

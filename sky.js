@@ -3,7 +3,7 @@
    갈매기는 선수 앞 위쪽 하늘을 빙빙 돌며 날갯짓·활공을 섞는다. 모든 형상·재질은 dispose 목록에 모은다. */
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
-import { SKY } from './ocean.js?v=5';
+import { SKY } from './ocean.js?v=7';
 
 export function createSky(scene, { mobile }) {
   const own = [];
