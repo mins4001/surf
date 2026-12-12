@@ -1,9 +1,9 @@
 /* surf.js — 게임 루프·카메라(세로 화면)·성능 조절. 1~3단계: 바다 + 타는 파도 + 보드 위 선수(자동으로 숄더를 탐). */
 import * as THREE from 'three';
-import { createOcean, rideState, waterAt, RIDE } from './ocean.js?v=2';
-import { createRider } from './rider.js?v=2';
+import { createOcean, rideState, waterAt, RIDE } from './ocean.js?v=3';
+import { createRider } from './rider.js?v=3';
 
-export const SURF_BUILD = 2;
+export const SURF_BUILD = 3;
 
 const stage = document.getElementById('stage');
 const mobile = matchMedia('(pointer:coarse)').matches;
@@ -22,7 +22,7 @@ scene.add(ocean.group);
 
 const rider = createRider(scene);
 const board = rider.root;
-scene.add(new THREE.HemisphereLight('#ffffff', '#4a7bb5', 1.6));
+scene.add(new THREE.HemisphereLight('#ffffff', '#cfe6ff', 2.2));
 const sun = new THREE.DirectionalLight('#ffffff', 1.4); sun.position.set(3.5, 8, 4.5); scene.add(sun);
 
 /* 카메라: 해변 쪽 앞, 필이 나가는 쪽에서 파도 벽을 비스듬히 보는 각도(세로 화면에 벽이 길게 들어옴). 끌어서 돌려 볼 수 있음 */
@@ -88,6 +88,7 @@ function frame() {
   board.rotation.set(roll, 0, Math.atan2(wF.y - wB.y, 2 * L), 'XYZ');
   /* 무게중심: 보드가 파도 쪽(가슴 반대)으로 기울면 가슴 쪽으로 버팀 · 무릎은 천천히 펌핑 */
   rider.pose(0.45 + 0.25 * Math.sin(t * 2.1), Math.max(-1, Math.min(1, roll * 1.5)), t);
+  rider.tick(performance.now());
 
   ocean.update(t, r, focus.x, focus.z);
 
