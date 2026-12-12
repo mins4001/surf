@@ -1,15 +1,15 @@
 /* surf.js — 게임 루프·카메라(세로 화면)·화면 정보·성능 조절. 조작으로 끝없는 파도를 타고, 버틴 초가 점수(play.js).
    그리기 순서: 장면 → 카툰 바깥 윤곽선 → 집중선 */
 import * as THREE from 'three';
-import { createOcean, rideState, waterAt, RIDE, eventAt } from './ocean.js?v=15';
-import { createRider } from './rider.js?v=15';
-import { createPlay, TUNE } from './play.js?v=15';
-import { createWake } from './fx.js?v=15';
-import { createSky } from './sky.js?v=15';
-import { createAudio } from './audio.js?v=15';
-import { createLip } from './lip.js?v=15';
-import { DAY, updateDay, setDayFlow } from './daytime.js?v=15';
-import { createCloset } from './closet.js?v=15';
+import { createOcean, rideState, waterAt, RIDE, eventAt } from './ocean.js?v=16';
+import { createRider } from './rider.js?v=16';
+import { createPlay, TUNE } from './play.js?v=16';
+import { createWake } from './fx.js?v=16';
+import { createSky } from './sky.js?v=16';
+import { createAudio } from './audio.js?v=16';
+import { createLip } from './lip.js?v=16';
+import { DAY, updateDay, setDayFlow } from './daytime.js?v=16';
+import { createCloset } from './closet.js?v=16';
 
 export const SURF_BUILD = 15;
 
@@ -175,7 +175,7 @@ $('start').addEventListener('click', () => swap(() => { play.restart(false); scr
 retryEl.addEventListener('click', () => { if (play.canRestart) { play.restart(false); } });
 $('home').addEventListener('click', () => swap(() => { play.restart(true); screen = 'title'; }));
 /* b15 출발 타이밍 링: 선수 둘레(화면 좌표)에 흰 원. 흰 점이 위에서 시계 방향으로 돌고, 초록 구간(파도가 오는 take ± goodW)에서 누르면 좋은 출발 */
-const ringEl = $('ring'), ringTip = $('ringTip'), smEl = $('startMsg'), gEl = $('gauge'), gFill = gEl.querySelector('.fill');
+const ringEl = $('ring'), ringTip = $('ringTip'), smEl = $('startMsg'), gEl = $('gauge');
 const rTrail = ringEl.querySelector('.trail'), rZone = ringEl.querySelector('.zone'), rDot = ringEl.querySelector('.dot');
 const SWEEP = 290; /* 링이 돌기 시작해 take 까지 도는 각도 */
 { const w = TUNE.goodW / TUNE.ringT * SWEEP; rZone.setAttribute('stroke-dasharray', `${2 * w} ${360 - 2 * w}`); rZone.setAttribute('stroke-dashoffset', String(-(SWEEP - w))); }
@@ -198,11 +198,16 @@ function ringHud(title) {
   const msg = !title && S.start && (S.mode === 'wait' || (S.mode === 'ride' && S.startT < 1.2)) ? S.start : '';
   put('smsg', null, msg, v => { smEl.className = v ? 'on ' + v : (smEl.className.replace('on', '').trim()); if (v) smEl.textContent = v === 'good' ? 'GOOD START!' : 'BAD START'; });
 }
-/* b15 가속 게이지(왼쪽 세로) */
+/* 가속 게이지(왼쪽 세로) — b16: 보이는 값 gD 를 실제 값 쪽으로 임계 감쇠 스프링으로 옮겨 부드럽게 오르내림 */
+let gD = 0.5, gDv = 0, gT0 = 0;
 function gaugeHud(title, over) {
-  put('gon', null, !title && !over && (S.mode === 'ride' || S.mode === 'wait'), v => gEl.classList.toggle('off', !v));
-  put('gv', null, Math.round(S.gauge * 100), v => { gFill.style.height = v + '%'; });
-  put('gst', null, (S.gauge > 0.995 ? ' full' : '') + (S.gGain < 0.3 ? ' gain' : '') + (S.gEmpty < 0.36 ? ' empty' : ''), v => { gEl.className = (gEl.classList.contains('off') ? 'off' : '') + v; });
+  const on = !title && !over && (S.mode === 'ride' || S.mode === 'wait');
+  put('gon', null, on, v => gEl.classList.toggle('off', !v));
+  const now = performance.now(), dt = Math.min(0.05, gT0 ? (now - gT0) / 1000 : 0); gT0 = now;
+  if (!on) { gD = S.gauge; gDv = 0; } /* 안 보일 때는 바로 맞춰 둠(다시 나타날 때 튀지 않게) */
+  else { const w = 7, x = gD - S.gauge; gDv += (-w * w * x - 2 * w * gDv) * dt; gD += gDv * dt; }
+  put('gv', null, Math.round(Math.min(1, Math.max(0, gD)) * 1000), v => { gEl.style.setProperty('--g', v / 1000); });
+  put('gst', null, (S.gauge > 0.995 ? ' full' : '') + (S.gGain < 0.3 ? ' gain' : '') + (S.gEmpty < 0.4 ? ' empty' : ''), v => { gEl.className = (gEl.classList.contains('off') ? 'off' : '') + v; });
 }
 function hud(r) {
   const title = screen !== 'play', over = !title && (S.mode === 'fall' || S.mode === 'over'); /* closet 도 시작 화면처럼(구경 모드) */
